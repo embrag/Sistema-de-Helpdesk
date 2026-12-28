@@ -241,19 +241,7 @@ export function addStoredComment(comment: TicketComment): void {
     allComments[comment.ticketId].push(comment);
     localStorage.setItem(STORAGE_KEYS.COMMENTS, JSON.stringify(allComments));
 
-    // Update commentsCount on ticket
-    const tickets = getStoredTickets();
-    const updated = tickets.map((t) => {
-      if (t.id === comment.ticketId) {
-        return {
-          ...t,
-          commentsCount: allComments[comment.ticketId].length,
-          updatedAt: new Date().toISOString(),
-        };
-      }
-      return t;
-    });
-    saveStoredTickets(updated);
+
   } catch (e) {
     console.error('Erro ao salvar comentário:', e);
   }

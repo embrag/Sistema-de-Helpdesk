@@ -1,6 +1,5 @@
-import { HelpdeskNotification, NotificationType, Ticket, UserProfile } from '../types';
+import type { HelpdeskNotification, NotificationType, Ticket, UserProfile } from '../types';
 
-const NOTIFICATIONS_STORAGE_KEY = 'embrag_helpdesk_notifications_v1';
 
 /**
  * Play subtle corporate audio chime for real-time alert using Web Audio API
@@ -72,7 +71,7 @@ export function generateCorporateEmailHtml(
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0f172a; color: #f8fafc; padding: 24px; border-radius: 12px; max-width: 600px; margin: 0 auto; border: 1px solid #1e293b;">
       <div style="border-bottom: 1px solid #334155; padding-bottom: 16px; margin-bottom: 20px;">
         <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #818cf8; font-weight: 700;">
-          Helpdesk • Embrag S/A
+          Helpdesk Corporativo
         </div>
         <h2 style="margin: 8px 0 0 0; color: #ffffff; font-size: 18px; font-weight: 700;">
           Notificação de Chamado Corporativo
@@ -116,7 +115,7 @@ export function generateCorporateEmailHtml(
       </div>
 
       <div style="border-top: 1px solid #334155; padding-top: 16px; font-size: 11px; color: #64748b; line-height: 1.5;">
-        Mensagem gerada automaticamente pelo Sistema de Helpdesk da Embrag. Não responda diretamente a este e-mail. Para interagir com a equipe técnica, acesse o portal corporativo com sua conta Google @embrag.com.br.
+        Mensagem gerada automaticamente pelo Sistema de Helpdesk. Não responda diretamente a este e-mail. Para interagir com a equipe técnica, acesse o portal corporativo com sua conta Google corporativa.
       </div>
     </div>
   `;
@@ -130,23 +129,29 @@ export function generateCorporateEmailHtml(
 export function createNotification(
   type: NotificationType,
   ticket: Ticket,
-  recipientEmail: string,
-  recipientName: string,
+  actor: UserProfile,
   message: string,
   emailEnabled: boolean = true
-): HelpdeskNotification {
+): HelpdeskNotification | null {
+  const actorEmail = actor.email.trim().toLowerCase();
+  const requester = ticket.requesterEmail.trim().toLowerCase();
+  const fromRequester = requester === actorEmail;
+  const recipientEmail = (fromRequester ? ticket.assignedToEmail : requester)?.trim().toLowerCase();
+  if (type === 'created' || !recipientEmail || recipientEmail === actorEmail ||
+      ticket.tenantDomain !== actor.corporateDomain ||
+      !recipientEmail.endsWith('@' + actor.corporateDomain)) return null;
+  const recipientName = fromRequester ? ticket.assignedToName || 'Equipe de TI' : ticket.requesterName;
   const { subject, html } = generateCorporateEmailHtml(type, ticket, recipientName, message);
 
   const notification: HelpdeskNotification = {
-    tenantDomain: (ticket.tenantDomain || recipientEmail.split('@')[1] || '').toLowerCase(),
+    actorEmail,
+    tenantDomain: ticket.tenantDomain,
     id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     ticketId: ticket.id,
     ticketCode: ticket.code,
     type,
     title:
-      type === 'created'
-        ? `Novo Chamado ${ticket.code}`
-        : type === 'assigned'
+      type === 'assigned'
         ? `Técnico Atribuído ${ticket.code}`
         : type === 'status_updated'
         ? `Status Atualizado ${ticket.code}`
@@ -161,79 +166,5 @@ export function createNotification(
     emailHtmlPreview: html,
   };
 
-  saveStoredNotification(notification);
-  playNotificationSound();
   return notification;
-}
-
-export function getStoredNotifications(): HelpdeskNotification[] {
-  try {
-    const raw = localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error('Erro ao ler notificações:', e);
-  }
-
-  // Initial welcome seed notification
-  const initial: HelpdeskNotification[] = [
-    {
-      id: 'notif-seed-1',
-      ticketId: 'tkt-1',
-      ticketCode: 'TKT-1042',
-      type: 'status_updated',
-      title: 'Status Atualizado TKT-1042',
-      message: 'O chamado sobre "Falha no acesso ao ERP Senior" entrou em atendimento pela equipe de TI.',
-      recipientEmail: 'mariana.souza@embrag.com.br',
-      recipientName: 'Mariana Souza',
-      createdAt: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
-      read: false,
-      emailSent: true,
-      emailSubject: '[Atualização TKT-1042] Status alterado para EM ATENDIMENTO - Helpdesk',
-    },
-    {
-      id: 'notif-seed-2',
-      ticketId: 'tkt-1',
-      ticketCode: 'TKT-1042',
-      type: 'assigned',
-      title: 'Técnico Atribuído TKT-1042',
-      message: 'Equipe de TI Embrag foi designada como responsável pelo atendimento.',
-      recipientEmail: 'mariana.souza@embrag.com.br',
-      recipientName: 'Mariana Souza',
-      createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-      read: true,
-      emailSent: true,
-      emailSubject: '[Atribuição TKT-1042] Técnico designado para seu atendimento - Helpdesk',
-    },
-  ];
-
-  localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(initial));
-  return initial;
-}
-
-export function saveStoredNotification(notification: HelpdeskNotification): void {
-  try {
-    const existing = getStoredNotifications();
-    const updated = [notification, ...existing].slice(0, 50); // Keep last 50
-    localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(updated));
-  } catch (e) {
-    console.error('Erro ao salvar notificação:', e);
-  }
-}
-
-export function markNotificationAsRead(id: string): HelpdeskNotification[] {
-  const existing = getStoredNotifications();
-  const updated = existing.map((n) => (n.id === id ? { ...n, read: true } : n));
-  localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(updated));
-  return updated;
-}
-
-export function markAllNotificationsAsRead(): HelpdeskNotification[] {
-  const existing = getStoredNotifications();
-  const updated = existing.map((n) => ({ ...n, read: true }));
-  localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(updated));
-  return updated;
-}
-
-export function clearAllNotifications(): void {
-  localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify([]));
 }

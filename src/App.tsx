@@ -60,11 +60,8 @@ import {
   saveStoredGasConfig,
 } from './lib/storage';
 import {
-  clearAllNotifications,
   createNotification,
-  getStoredNotifications,
-  markAllNotificationsAsRead,
-  markNotificationAsRead,
+  playNotificationSound,
 } from './lib/notifications';
 import { realtimeSync } from './lib/realtimeSync';
 import { Sidebar, AppViewMode } from './components/Sidebar';
@@ -87,19 +84,22 @@ import {
   ALLOWED_DOMAINS,
   STATIC_TENANT_BRANDS,
   brandForHostname,
+  canViewTicket,
 } from './lib/tenants';
 
 export default function App() {
   const { theme } = useTheme();
   const [config, setConfig] = useState<CorporateConfig>(() => getStoredConfig());
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => getCachedUser());
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => import.meta.env.DEV ? getCachedUser() : null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
-  const [tickets, setTickets] = useState<Ticket[]>(() => getStoredTickets());
+  const [ticketRows, setTickets] = useState<Ticket[]>([]);
+  const [ticketError, setTicketError] = useState(false);
+  const tickets = ticketRows.filter(t => canViewTicket(currentUser, t));
   const [equipments, setEquipments] = useState<Equipment[]>(() => getStoredEquipment());
   const [movements, setMovements] = useState<EquipmentMovement[]>(() => getStoredMovements());
   const [deliveryTerms, setDeliveryTerms] = useState<DeliveryTerm[]>(() => getStoredDeliveryTerms());
   const [gasConfig, setGasConfig] = useState<GoogleAppsScriptSyncConfig>(() => getStoredGasConfig());
-  const [notifications, setNotifications] = useState<HelpdeskNotification[]>(() => getStoredNotifications());
+  const [notifications, setNotifications] = useState<HelpdeskNotification[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
   const [currentComments, setCurrentComments] = useState<TicketComment[]>([]);
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false);
@@ -166,41 +166,21 @@ export default function App() {
     };
   }, [currentUser?.email, currentUser?.role, currentUser?.corporateDomain]);
 
+  useEffect(() => {
+    setTickets([]);
+    setSelectedTicket(null);
+    setCurrentComments([]);
+    setActiveToast(null);
+    setPreviewEmailNotif(null);
+    setIsNewTicketOpen(false);
+    setViewMode('list');
+  }, [currentUser?.email, currentUser?.role]);
+
   // Cross-tab real-time event sync via BroadcastChannel
   useEffect(() => {
     const unsubscribeSync = realtimeSync.subscribe((event) => {
-      if (event.type === 'TICKET_CREATED') {
-        setTickets((prev) => {
-          const exists = prev.some((t) => t.id === event.ticket.id);
-          if (exists) return prev;
-          const updated = [event.ticket, ...prev];
-          saveStoredTickets(updated);
-          return updated;
-        });
-      } else if (event.type === 'TICKET_UPDATED') {
-        setTickets((prev) => {
-          const updated = prev.map((t) => (t.id === event.ticket.id ? event.ticket : t));
-          saveStoredTickets(updated);
-          return updated;
-        });
-        setSelectedTicket((prevSelected) => {
-          if (prevSelected && prevSelected.id === event.ticket.id) {
-            return event.ticket;
-          }
-          return prevSelected;
-        });
-      } else if (event.type === 'COMMENT_ADDED') {
-        setSelectedTicket((prevSelected) => {
-          if (prevSelected && prevSelected.id === event.ticketId) {
-            setCurrentComments((prevComments) => {
-              const exists = prevComments.some((c) => c.id === event.comment.id);
-              if (exists) return prevComments;
-              return [...prevComments, event.comment];
-            });
-          }
-          return prevSelected;
-        });
-      } else if (event.type === 'EQUIPMENT_CREATED') {
+      // Chamados e comentários chegam pelo Firestore com permissões da sessão.
+      if (event.type === 'EQUIPMENT_CREATED') {
         setEquipments((prev) => {
           const exists = prev.some((e) => e.id === event.equipment.id);
           if (exists) return prev;
@@ -275,21 +255,18 @@ export default function App() {
       }
     });
 
-    // If we have cached user or auth is initialized, clear loading after brief check
-    const timeout = setTimeout(() => {
-      setAuthLoading(false);
-    }, 400);
-
-    return () => {
-      unsubscribe();
-      clearTimeout(timeout);
-    };
+    return unsubscribe;
   }, []);
 
   // Real-time Cloud Firestore ticket listener scoped by user role
   useEffect(() => {
     if (!currentUser) return;
 
+    setTicketError(false);
+    if (import.meta.env.DEV && !auth.currentUser) {
+      setTickets(getStoredTickets());
+      return;
+    }
     const unsubscribe = subscribeToCloudTickets(
       currentUser.role,
       currentUser.email,
@@ -297,10 +274,13 @@ export default function App() {
       (cloudTickets) => {
         // Unconditionally update tickets state with real-time Firestore list
         setTickets(cloudTickets);
-        saveStoredTickets(cloudTickets);
+        setSelectedTicket(prev => prev ? cloudTickets.find(t => t.id === prev.id) ?? null : null);
+
       },
       (err) => {
-        logger.warn('Fallback para cache de chamados', err);
+        setTickets([]);
+        setTicketError(true);
+        logger.warn('Falha ao carregar chamados', err);
       }
     );
 
@@ -312,10 +292,25 @@ export default function App() {
   // Notificações do próprio usuário (filtradas no servidor)
   useEffect(() => {
     if (!currentUser) return;
+    setNotifications([]);
+    let seen: Set<string> | undefined;
+    const key = 'notifications-cleared:' + currentUser.email;
     return subscribeToCloudNotifications(
       currentUser.email,
       currentUser.corporateDomain,
-      (cloudNotifications) => setNotifications(cloudNotifications)
+      (rows) => {
+        const cleared = localStorage.getItem(key) || '';
+        const inbox = rows.filter(n => n.recipientEmail === currentUser.email &&
+          n.tenantDomain === currentUser.corporateDomain && n.actorEmail !== currentUser.email &&
+          n.type !== 'created' && n.createdAt > cleared);
+        const incoming = seen && inbox.find(n => !n.read && !seen?.has(n.id));
+        seen = new Set(inbox.map(n => n.id));
+        setNotifications(inbox);
+        if (incoming) {
+          setActiveToast(incoming);
+          playNotificationSound();
+        }
+      }
     );
   }, [currentUser?.email, currentUser?.corporateDomain]);
 
@@ -438,21 +433,21 @@ export default function App() {
 
   // Notifications
   const handleMarkNotificationAsRead = (id: string) => {
-    const updated = markNotificationAsRead(id);
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
-    if (updated.length === 0) setNotifications(updated);
     markCloudNotificationAsRead(id);
   };
 
   const handleMarkAllNotificationsAsRead = () => {
-    const updated = markAllNotificationsAsRead();
-    setNotifications(updated);
+    notifications.filter(n => !n.read).forEach(n => markCloudNotificationAsRead(n.id));
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
   };
 
   const handleClearAllNotifications = () => {
-    clearAllNotifications();
+    if (currentUser && notifications.length) {
+      localStorage.setItem('notifications-cleared:' + currentUser.email, notifications[0].createdAt);
+    }
     setNotifications([]);
   };
 
@@ -462,15 +457,18 @@ export default function App() {
       ...newTicket,
       tenantDomain: currentUser?.corporateDomain || newTicket.tenantDomain,
     } as Ticket;
-    const updated = [tenantTicket, ...tickets];
-    setTickets(updated);
-    saveStoredTickets(updated);
-
-    // Instant local cross-tab broadcast (<2ms)
-    realtimeSync.broadcast({ type: 'TICKET_CREATED', ticket: tenantTicket });
-
-    // Cloud Firestore persistence
-    saveCloudTicket(tenantTicket).catch((e) => logger.warn('Sync cloud ticket', e));
+    if (import.meta.env.DEV && !auth.currentUser) {
+      const updated = [tenantTicket, ...tickets];
+      setTickets(updated);
+      saveStoredTickets(updated);
+    } else {
+      try {
+        await saveCloudTicket(tenantTicket);
+      } catch (error) {
+        logger.warn('Falha ao salvar chamado', { error: String(error) });
+        return false;
+      }
+    }
 
     if (currentUser) {
       recordAuditLog({
@@ -488,22 +486,12 @@ export default function App() {
       });
     }
 
-    const notif = createNotification(
-      'created',
-      newTicket,
-      newTicket.requesterEmail,
-      newTicket.requesterName,
-      `Novo chamado registrado com prioridade ${newTicket.priority.toUpperCase()} no departamento ${newTicket.department}.`,
-      config.emailNotificationsEnabled
-    );
-
-    saveCloudNotification(notif).catch((e) => logger.warn('Sync cloud notif', e));
-    setNotifications(getStoredNotifications());
-    setActiveToast(notif);
+    return true;
   };
 
   // 2. Ticket Status Updated Action
-  const handleUpdateStatus = (ticketId: string, status: TicketStatus) => {
+  const handleUpdateStatus = async (ticketId: string, status: TicketStatus) => {
+    if (tickets.find(t => t.id === ticketId)?.status === status) return;
     let affectedTicket: Ticket | null = null;
     let oldStatus = '';
 
@@ -524,12 +512,15 @@ export default function App() {
     });
 
     setTickets(updated);
-    saveStoredTickets(updated);
+    if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updated);
 
     if (affectedTicket) {
-      // Instant cross-tab broadcast
-      realtimeSync.broadcast({ type: 'TICKET_UPDATED', ticket: affectedTicket });
-      saveCloudTicket(affectedTicket).catch((e) => logger.warn('Sync cloud ticket', e));
+      try {
+        await saveCloudTicket(affectedTicket);
+      } catch (error) {
+        logger.warn('Falha ao atualizar status', { error: String(error) });
+        return;
+      }
     }
 
     if (selectedTicket && selectedTicket.id === ticketId && affectedTicket) {
@@ -556,14 +547,11 @@ export default function App() {
       const notif = createNotification(
         'status_updated',
         affectedTicket,
-        (affectedTicket as Ticket).requesterEmail,
-        (affectedTicket as Ticket).requesterName,
+        currentUser,
         `O status do chamado foi alterado para "${status.replace('_', ' ').toUpperCase()}".`,
         config.emailNotificationsEnabled
       );
-      saveCloudNotification(notif).catch((e) => logger.warn('Sync cloud notif', e));
-      setNotifications(getStoredNotifications());
-      setActiveToast(notif);
+      if (notif) void saveCloudNotification(notif);
     }
   };
 
@@ -595,12 +583,10 @@ export default function App() {
       });
 
       setTickets(updated);
-      saveStoredTickets(updated);
+      if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updated);
 
       const refreshed = updated.find((t) => t.id === ticketId);
-      if (refreshed) {
-        realtimeSync.broadcast({ type: 'TICKET_UPDATED', ticket: refreshed });
-      }
+
 
       if (refreshed && selectedTicket?.id === ticketId) {
         setSelectedTicket(refreshed);
@@ -623,14 +609,11 @@ export default function App() {
         const notif = createNotification(
           'assigned',
           refreshed,
-          refreshed.requesterEmail,
-          refreshed.requesterName,
+          currentUser,
           `O técnico ${currentUser.name} assumiu o atendimento do chamado.`,
           config.emailNotificationsEnabled
         );
-        saveCloudNotification(notif).catch((e) => logger.warn('Sync cloud notif', e));
-        setNotifications(getStoredNotifications());
-        setActiveToast(notif);
+        if (notif) void saveCloudNotification(notif);
       }
     } catch (err) {
       logger.error('Erro na atribuição atômica', err);
@@ -662,10 +645,9 @@ export default function App() {
     });
 
     setTickets(updated);
-    saveStoredTickets(updated);
+    if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updated);
 
     if (affected) {
-      realtimeSync.broadcast({ type: 'TICKET_UPDATED', ticket: affected });
       saveCloudTicket(affected).catch((e) => logger.warn('Sync cloud ticket', e));
     }
 
@@ -693,7 +675,7 @@ export default function App() {
   };
 
   // 5. Add Comment Action
-  const handleAddComment = (content: string, isInternal: boolean) => {
+  const handleAddComment = async (content: string, isInternal: boolean) => {
     if (!selectedTicket || !currentUser) return;
 
     const newComment: TicketComment = {
@@ -730,17 +712,18 @@ export default function App() {
     });
 
     setTickets(updatedTickets);
-    saveStoredTickets(updatedTickets);
+    if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updatedTickets);
     const refreshed = updatedTickets.find((t) => t.id === selectedTicket.id);
     if (refreshed) {
       setSelectedTicket(refreshed);
-      realtimeSync.broadcast({ type: 'TICKET_UPDATED', ticket: refreshed });
-      realtimeSync.broadcast({ type: 'COMMENT_ADDED', comment: newComment, ticketId: refreshed.id });
     }
 
-    addCloudComment(newComment, (refreshed?.commentsCount || 1)).catch((e) =>
-      logger.warn('Sync cloud comment', e)
-    );
+    try {
+      await addCloudComment(newComment, refreshed?.commentsCount || 1);
+    } catch (error) {
+      logger.warn('Falha ao salvar resposta', { error: String(error) });
+      return;
+    }
 
     recordAuditLog({
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -758,26 +741,14 @@ export default function App() {
     });
 
     if (!isInternal && refreshed) {
-      const recipientEmail =
-        currentUser.email === refreshed.requesterEmail
-          ? refreshed.assignedToEmail || `admin@${currentUser.corporateDomain}`
-          : refreshed.requesterEmail;
-      const recipientName =
-        currentUser.email === refreshed.requesterEmail
-          ? refreshed.assignedToName || 'Equipe de TI'
-          : refreshed.requesterName;
-
       const notif = createNotification(
         'new_comment',
         refreshed,
-        recipientEmail,
-        recipientName,
+        currentUser,
         `${currentUser.name} enviou uma nova resposta: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}"`,
         config.emailNotificationsEnabled
       );
-      saveCloudNotification(notif).catch((e) => logger.warn('Sync cloud notif', e));
-      setNotifications(getStoredNotifications());
-      setActiveToast(notif);
+      if (notif) void saveCloudNotification(notif);
     }
   };
 
@@ -1143,7 +1114,7 @@ export default function App() {
           onOpenNewTicket={() => setIsNewTicketOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-          notifications={notifications}
+          notifications={notifications.filter(n => n.recipientEmail === currentUser.email && n.tenantDomain === currentUser.corporateDomain)}
           onMarkAsRead={handleMarkNotificationAsRead}
           onMarkAllAsRead={handleMarkAllNotificationsAsRead}
           onClearAllNotifications={handleClearAllNotifications}
@@ -1154,6 +1125,7 @@ export default function App() {
 
         {/* Dynamic Page Container: Responsive and full width for modern Kanban */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 w-full max-w-[1700px] mx-auto">
+          {ticketError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar os chamados. Atualize a página para tentar novamente.</p>}
           {viewMode === 'list' && (
             <TicketList
               tickets={tickets}
@@ -1201,7 +1173,7 @@ export default function App() {
       </div>
 
       {/* Ticket Details Modal */}
-      {selectedTicket && (
+      {selectedTicket && canViewTicket(currentUser, selectedTicket) && (
         <TicketDetailModal
           ticket={selectedTicket}
           comments={currentComments}

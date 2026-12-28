@@ -21,13 +21,18 @@ export const EmbragLogo: React.FC<EmbragLogoProps> = ({
   logoUrl,
   logoUrlLight,
   logoUrlDark,
-  companyName = 'Embrag',
+  companyName = 'Helpdesk',
 }) => {
-  const resolvedLogoUrl =
-    (theme === 'light'
-      ? logoUrlLight || logoUrl
-      : logoUrlDark || logoUrl) ||
-    (theme === 'light' ? '/assets/embrag-logo-light.png' : '/assets/embrag-logo-dark.png');
+  const resolvedLogoUrl = theme === 'light'
+    ? logoUrlLight || logoUrl || logoUrlDark
+    : logoUrlDark || logoUrl || logoUrlLight;
+
+  const asbrasSizes = {
+    login: 'h-36 sm:h-40 p-2',
+    sidebar: 'h-20 p-1',
+    compact: 'h-10 p-0.5',
+    icon: 'h-8 p-0.5',
+  };
 
   // Dimension mapping adhering to guidelines:
   // Login: 240px - 260px width
@@ -42,12 +47,16 @@ export const EmbragLogo: React.FC<EmbragLogoProps> = ({
 
   return (
     <div className={`inline-flex flex-col items-start ${className}`}>
-      <img
+      {resolvedLogoUrl ? <img
         src={resolvedLogoUrl}
         alt={companyName}
-        className={`${sizeClasses[size]} transition-all duration-150 select-none`}
+        className={`${resolvedLogoUrl === '/assets/asbras-logo.png' ? asbrasSizes[size] + ' w-auto object-contain rounded-lg bg-white self-center' : sizeClasses[size]} transition-all duration-150 select-none`}
         loading="eager"
-      />
+      /> : (
+        <span className={size === 'login' ? 'text-3xl font-bold' : 'text-lg font-bold'}>
+          {size === 'icon' ? companyName[0] : companyName}
+        </span>
+      )}
 
       {showProductBadge && (
         <div className="flex items-center gap-1.5 mt-1.5 pl-0.5">

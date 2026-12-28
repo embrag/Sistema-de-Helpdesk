@@ -176,6 +176,7 @@ export interface CorporateConfig {
 export type NotificationType = 'created' | 'status_updated' | 'assigned' | 'new_comment';
 
 export interface HelpdeskNotification {
+  actorEmail?: string;
   id: string;
   tenantDomain?: string;
   ticketId: string;

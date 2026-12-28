@@ -299,7 +299,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {!collapsed && (
           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
             <Building2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-            <span className="truncate">Helpdesk • Embrag</span>
+            <span className="truncate">Helpdesk • {companyName}</span>
           </div>
         )}
 

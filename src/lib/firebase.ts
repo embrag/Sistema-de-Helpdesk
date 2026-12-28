@@ -7,7 +7,7 @@ import {
   User,
 } from 'firebase/auth';
 import {
-  getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -44,7 +44,7 @@ import { ALLOWED_DOMAINS } from './tenants';
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 // Critical: must pass firestoreDatabaseId
-export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
+export const db = initializeFirestore(app, { ignoreUndefinedProperties: true }, (firebaseConfig as any).firestoreDatabaseId);
 
 // Sem leitura pública: se houver usuário logado, lê o próprio papel
 // (permitido pelas regras); deslogado, não faz nenhuma leitura.
@@ -263,7 +263,7 @@ export function subscribeToCloudTickets(
   if (userRole === 'user') {
     base.push(where('requesterEmail', '==', userEmail.toLowerCase().trim()));
   }
-  const q = query(collection(db, 'tickets'), ...base, orderBy('createdAt', 'desc'));
+  const q = query(collection(db, 'tickets'), ...base);
 
   return onSnapshot(
     q,

@@ -26,7 +26,7 @@ interface NewTicketModalProps {
   currentUser: UserProfile;
   config: CorporateConfig;
   onClose: () => void;
-  onCreateTicket: (ticket: Ticket) => void;
+  onCreateTicket: (ticket: Ticket) => Promise<boolean>;
 }
 
 const CATEGORIES: TicketCategory[] = [
@@ -148,7 +148,9 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
     setAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const result = newTicketSchema.safeParse({
@@ -199,8 +201,15 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
       attachments: attachments.length > 0 ? attachments : undefined,
     };
 
-    onCreateTicket(newTicket);
-    onClose();
+    if (saving) return;
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      if (await onCreateTicket(newTicket)) onClose();
+      else setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const inputClass = (hasError?: boolean) =>
@@ -479,7 +488,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
             </p>
           </div>
 
-          {/* Footer Submit */}
+          {saveFailed && <p role="alert" className="text-sm text-rose-500">Não foi possível salvar o chamado. Verifique a conexão e tente novamente.</p>}
           <div
             className={`pt-3 border-t flex items-center justify-end gap-3 ${
               theme === 'dark' ? 'border-slate-800' : 'border-slate-200'
@@ -497,11 +506,11 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
               Cancelar
             </button>
             <button
-              type="submit"
+              type="submit" disabled={saving}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>Registrar Chamado</span>
+              <span>{saving ? 'Salvando…' : 'Registrar Chamado'}</span>
             </button>
           </div>
         </form>

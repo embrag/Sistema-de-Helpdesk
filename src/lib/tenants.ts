@@ -1,3 +1,5 @@
+import type { Ticket, UserProfile } from '../types';
+
 // Empresas atendidas pelo sistema. A segurança é sempre decidida pelo
 // domínio do e-mail autenticado; o subdomínio serve apenas para mostrar
 // nome/logo da empresa na tela de login (antes da autenticação).
@@ -21,7 +23,7 @@ export const STATIC_TENANT_BRANDS: Record<string, TenantBrand> = {
   },
   'asbras.org.br': {
     name: 'ASBRAS',
-    // Sem asset de logo da ASBRAS no projeto: usa nome + logo neutra.
+    logoUrl: '/assets/asbras-logo.png',
   },
 };
 
@@ -53,4 +55,9 @@ export function detectTenantDomainFromHostname(
 export function brandForHostname(hostname?: string): TenantBrand {
   const domain = detectTenantDomainFromHostname(hostname);
   return domain ? STATIC_TENANT_BRANDS[domain] : NEUTRAL_BRAND;
+}
+
+export function canViewTicket(user: UserProfile | null, ticket: Ticket): boolean {
+  if (!user || ticket.tenantDomain !== user.corporateDomain) return false;
+  return user.role === 'agent' || user.role === 'admin' || ticket.requesterEmail === user.email;
 }
