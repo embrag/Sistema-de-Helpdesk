@@ -61,6 +61,7 @@ import {
   createNotification,
   playNotificationSound,
   queueAlerts,
+  staffInbox,
 } from './lib/notifications';
 import { realtimeSync } from './lib/realtimeSync';
 import { Sidebar, AppViewMode } from './components/Sidebar';
@@ -102,6 +103,12 @@ export default function App() {
   const [movements, setMovements] = useState<EquipmentMovement[]>(() => getStoredMovements());
   const [deliveryTerms, setDeliveryTerms] = useState<DeliveryTerm[]>(() => getStoredDeliveryTerms());
   const [gasConfig, setGasConfig] = useState<GoogleAppsScriptSyncConfig>(() => getStoredGasConfig());
+  const [receipt, setReceipt] = useState('');
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = setTimeout(() => setReceipt(''), 5000);
+    return () => clearTimeout(timer);
+  }, [receipt]);
   const [notificationError, setNotificationError] = useState(false);
   const [notifications, setNotifications] = useState<HelpdeskNotification[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
@@ -172,6 +179,8 @@ export default function App() {
 
   useEffect(() => {
     setTickets([]);
+    setReceipt('');
+    setNotifications([]);
     setSelectedTicket(null);
     setCurrentComments([]);
     setActiveToast(null);
@@ -272,28 +281,58 @@ export default function App() {
       setTickets(getStoredTickets());
       return;
     }
-    let previousQueue: Set<string> | undefined;
-    const unsubscribe = subscribeToCloudTickets(
-      currentUser.role,
-      currentUser.email,
-      currentUser.corporateDomain,
+    setNotificationError(false);
+    const email = currentUser.email;
+    const clearedKey = 'notifications-cleared:' + email;
+    const openings = new Map<string, HelpdeskNotification>();
+    const pending = new Set<string>();
+    let rows: HelpdeskNotification[] = [];
+    let synced = false;
+    let seen: Set<string> | undefined;
+    let active = true;
+
+    function refreshInbox() {
+      if (!active || !currentUser) return;
+      const { inbox, missing } = staffInbox(rows, [...openings.values()], currentUser,
+        localStorage.getItem(clearedKey) || '');
+      setNotifications(inbox);
+      // Aguarde o servidor para não sobrescrever leituras feitas em outro dispositivo.
+      if (!synced) return;
+      for (const n of missing) {
+        if (pending.has(n.id)) continue;
+        pending.add(n.id);
+        saveCloudNotification(n).catch(error => {
+          if (!active) return;
+          setNotificationError(true);
+          logger.warn('Falha ao registrar aviso de abertura', { error: String(error) });
+        });
+      }
+      const incoming = inbox.find(n => !n.read && (n.type === 'created'
+        ? !localStorage.getItem('shown:' + n.id)
+        : seen && !seen.has(n.id)));
+      for (const n of inbox) {
+        if (n.type === 'created' && !seen?.has(n.id)) localStorage.setItem('shown:' + n.id, '1');
+      }
+      seen = new Set(inbox.map(n => n.id));
+      if (incoming) {
+        setActiveToast(incoming);
+        playNotificationSound();
+      }
+    }
+
+    const stopTickets = subscribeToCloudTickets(
+      currentUser.role, email, currentUser.corporateDomain,
       (cloudTickets) => {
-        const key = 'notifications-cleared:' + currentUser.email;
-        const cleared = localStorage.getItem(key) || '';
-        const queue = queueAlerts(cloudTickets, currentUser)
-          .filter(n => n.createdAt > cleared)
-          .map(n => ({ ...n, read: !!localStorage.getItem(currentUser.email + ':' + n.id) }));
-        const incoming = previousQueue && queue.find(n => !n.read && !previousQueue?.has(n.id));
-        previousQueue = new Set(queue.map(n => n.id));
-        if (incoming) {
-          setActiveToast(incoming);
-          playNotificationSound();
-        }
-        setNotifications(prev => [...queue, ...prev.filter(n => n.type !== 'created')]
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        if (!active) return;
         setTickets(cloudTickets);
         setSelectedTicket(prev => prev ? cloudTickets.find(t => t.id === prev.id) ?? null : null);
-
+        for (const n of queueAlerts(cloudTickets, currentUser)) {
+          if (!openings.has(n.id)) {
+            n.read = !!localStorage.getItem(email + ':queue-' + n.ticketId);
+            openings.set(n.id, n);
+          }
+        }
+        refreshInbox();
       },
       (err) => {
         setTickets([]);
@@ -301,39 +340,21 @@ export default function App() {
         logger.warn('Falha ao carregar chamados', err);
       }
     );
-
-    return () => {
-      if (unsubscribe) unsubscribe();
-    };
-  }, [currentUser?.role, currentUser?.email, currentUser?.corporateDomain]);
-
-  // Notificações do próprio usuário (filtradas no servidor)
-  useEffect(() => {
-    if (!currentUser) return;
-    setNotifications([]);
-    setNotificationError(false);
-    let seen: Set<string> | undefined;
-    const key = 'notifications-cleared:' + currentUser.email;
-    return subscribeToCloudNotifications(
-      currentUser.email,
-      currentUser.corporateDomain,
-      (rows) => {
-        const cleared = localStorage.getItem(key) || '';
-        const inbox = rows.filter(n => n.recipientEmail === currentUser.email &&
-          n.tenantDomain === currentUser.corporateDomain && n.actorEmail !== currentUser.email &&
-          n.type !== 'created' && n.createdAt > cleared);
-        const incoming = seen && inbox.find(n => !n.read && !seen?.has(n.id));
-        seen = new Set(inbox.map(n => n.id));
-        setNotifications(prev => [...inbox, ...prev.filter(n => n.type === 'created')]
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-        if (incoming) {
-          setActiveToast(incoming);
-          playNotificationSound();
-        }
+    const stopInbox = subscribeToCloudNotifications(
+      email, currentUser.corporateDomain,
+      (snapshot, fromCache) => {
+        rows = snapshot;
+        synced = !fromCache;
+        refreshInbox();
       },
       () => setNotificationError(true)
     );
-  }, [currentUser?.email, currentUser?.corporateDomain]);
+    return () => {
+      active = false;
+      stopTickets();
+      stopInbox();
+    };
+  }, [currentUser?.role, currentUser?.email, currentUser?.corporateDomain]);
 
   // Estoque/movimentações: só staff. Termos: staff vê os da empresa;
   // colaborador vê apenas os termos em que é destinatário.
@@ -464,8 +485,7 @@ export default function App() {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
-    if (id.startsWith('queue-')) localStorage.setItem(currentUser?.email + ':' + id, '1');
-    else void markCloudNotificationAsRead(id);
+    void markCloudNotificationAsRead(id);
   };
 
   const handleMarkAllNotificationsAsRead = () => {
@@ -514,6 +534,7 @@ export default function App() {
       });
     }
 
+    setReceipt(tenantTicket.code);
     return true;
   };
 
@@ -1237,6 +1258,11 @@ export default function App() {
         />
       )}
 
+      {receipt && (
+        <div role="status" className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white shadow-lg">
+          Chamado {receipt} aberto com sucesso.
+        </div>
+      )}
       {/* Real-time Floating Toast Alert */}
       <ToastAlert
         notification={activeToast}

@@ -177,7 +177,7 @@ export function queueAlerts(tickets: Ticket[], user: UserProfile): HelpdeskNotif
     t.status === 'novo' && !t.assignedToEmail && !t.assignedToUid &&
     t.requesterEmail.toLowerCase() !== user.email.toLowerCase()
   ).map(t => ({
-    id: 'queue-' + t.id,
+    id: 'queue-' + encodeURIComponent(user.email) + ':' + t.id,
     type: 'created',
     tenantDomain: t.tenantDomain,
     actorEmail: t.requesterEmail,
@@ -191,4 +191,21 @@ export function queueAlerts(tickets: Ticket[], user: UserProfile): HelpdeskNotif
     read: false,
     emailSent: false,
   }));
+}
+
+export function staffInbox(
+  rows: HelpdeskNotification[], openings: HelpdeskNotification[], user: UserProfile, cleared: string
+) {
+  const byId = new Map<string, HelpdeskNotification>();
+  for (const n of rows) {
+    if (n.recipientEmail !== user.email || n.tenantDomain !== user.corporateDomain ||
+        n.actorEmail?.toLowerCase() === user.email || n.createdAt <= cleared) continue;
+    if (n.type === 'created' && (!n.actorEmail || user.role === 'user')) continue;
+    byId.set(n.id, n);
+  }
+  const missing = openings.filter(n => n.createdAt > cleared && !byId.has(n.id) &&
+    user.role !== 'user' && n.recipientEmail === user.email &&
+    n.tenantDomain === user.corporateDomain && n.actorEmail !== user.email);
+  const inbox = [...byId.values(), ...missing].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { inbox, missing };
 }

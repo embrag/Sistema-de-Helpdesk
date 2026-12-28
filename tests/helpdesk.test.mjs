@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALLOWED_DOMAINS, loginDomains, validateCorporateDomain } from '../src/lib/tenants.ts';
-import { createNotification, queueAlerts } from '../src/lib/notifications.ts';
+import { createNotification, queueAlerts, staffInbox } from '../src/lib/notifications.ts';
 
 for (const domain of ALLOWED_DOMAINS) {
   const other = ALLOWED_DOMAINS.find(d => d !== domain);
@@ -19,6 +19,26 @@ for (const domain of ALLOWED_DOMAINS) {
       assert.equal(validateCorporateDomain(address, allowed), false);
     }
     assert.deepEqual(queueAlerts([ticket], user), []);
+  });
+
+  test(domain + ' • abertura antes ou depois da carga do sino, leitura e atribuição', () => {
+    const agent = profile('agent');
+    const admin = profile('admin');
+    const fresh = { ...ticket, createdAt: '2026-12-28T12:00:00Z' };
+    const [opening] = queueAlerts([fresh], agent);
+    const [second] = queueAlerts([fresh], admin);
+    assert.notEqual(opening.id, second.id);
+    const first = staffInbox([], [opening], agent, '');
+    assert.deepEqual(first.inbox, [opening]);
+    assert.deepEqual(first.missing, [opening]);
+    const saved = { ...opening, read: true };
+    const next = staffInbox([saved, second], [opening], agent, '');
+    assert.deepEqual(next.missing, []);
+    assert.deepEqual(next.inbox, [saved]);
+    assert.deepEqual(staffInbox([saved], [], agent, '').inbox, [saved]);
+    assert.deepEqual(staffInbox([saved], [opening], agent, fresh.createdAt).inbox, []);
+    assert.deepEqual(staffInbox([opening], [opening], user, '').inbox, []);
+    assert.deepEqual(staffInbox([{ ...opening, actorEmail: agent.email }], [], agent, '').inbox, []);
   });
 
   for (const role of ['agent', 'admin']) {

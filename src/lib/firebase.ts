@@ -459,7 +459,7 @@ export async function saveCloudNotification(notification: HelpdeskNotification):
 export function subscribeToCloudNotifications(
   userEmail: string,
   tenantDomain: string,
-  onUpdate: (notifications: HelpdeskNotification[]) => void,
+  onUpdate: (notifications: HelpdeskNotification[], fromCache: boolean) => void,
   onError: () => void
 ) {
   const q = query(
@@ -469,7 +469,8 @@ export function subscribeToCloudNotifications(
   );
   return onSnapshot(
     q,
-    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as HelpdeskNotification)),
+    { includeMetadataChanges: true },
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as HelpdeskNotification), snapshot.metadata.fromCache),
     (err) => {
       logger.warn('Falha ao receber notificações', { error: String(err) });
       onError();
