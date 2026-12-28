@@ -17,9 +17,11 @@ import {
   Crown,
   Wrench,
   Search,
+  Upload,
 } from 'lucide-react';
 import { CorporateConfig, UserRole, UserRoleAssignment } from '../types';
 import { useTheme } from '../context/ThemeContext';
+import { compressImageToWebP } from './inventory/inventoryUtils';
 
 interface AdminSettingsModalProps {
   config: CorporateConfig;
@@ -55,6 +57,30 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   const [newRoleSelected, setNewRoleSelected] = useState<UserRole>('agent');
   const [searchRoleQuery, setSearchRoleQuery] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  const handleLogoUpload = async (
+    domain: string,
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const logoDataUrl = await compressImageToWebP(file, 600, 0.82);
+      setDomainBrands((prev) => ({
+        ...prev,
+        [domain]: {
+          ...prev[domain],
+          name: prev[domain]?.name || domain,
+          logoUrl: logoDataUrl,
+        },
+      }));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Não foi possível processar a imagem.');
+    } finally {
+      event.target.value = '';
+    }
+  };
 
   // Add or update an email's role
   const handleAssignRole = (e: React.FormEvent) => {
@@ -565,6 +591,42 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                         placeholder="Nome da empresa"
                         className="w-full px-3 py-2 rounded-lg border border-slate-800 bg-slate-900 text-xs text-slate-200"
                       />
+                      <div className="flex items-center gap-2 min-h-10 px-2 rounded-lg border border-slate-800 bg-slate-900">
+                        {domainBrands[domain]?.logoUrl ? (
+                          <img
+                            src={domainBrands[domain].logoUrl}
+                            alt={`Logo de ${domain}`}
+                            className="h-8 max-w-24 object-contain"
+                          />
+                        ) : (
+                          <div className="h-8 w-8 rounded-md border border-dashed border-slate-700" />
+                        )}
+                        <label className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold cursor-pointer hover:bg-emerald-500/20 transition-colors">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Upload className="w-3.5 h-3.5" />
+                            Selecionar imagem
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={(event) => handleLogoUpload(domain, event)}
+                            className="hidden"
+                          />
+                        </label>
+                        {domainBrands[domain]?.logoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setDomainBrands((prev) => ({
+                              ...prev,
+                              [domain]: { ...prev[domain], logoUrl: undefined },
+                            }))}
+                            className="p-1.5 text-slate-500 hover:text-rose-400"
+                            title="Remover logo"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                       <input
                         type="url"
                         value={domainBrands[domain]?.logoUrlLight || ''}
