@@ -25,12 +25,16 @@ import { compressImageToWebP } from './inventory/inventoryUtils';
 
 interface AdminSettingsModalProps {
   config: CorporateConfig;
+  currentDomain: string; // empresa do admin logado
+  currentUserEmail: string;
   onClose: () => void;
   onSaveConfig: (newConfig: CorporateConfig) => void;
 }
 
 export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   config,
+  currentDomain,
+  currentUserEmail,
   onClose,
   onSaveConfig,
 }) => {
@@ -90,12 +94,12 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
 
     // If user didn't type domain, append primary domain
     if (!cleanEmail.includes('@')) {
-      cleanEmail = `${cleanEmail}@${config.primaryDomain}`;
+      cleanEmail = `${cleanEmail}@${currentDomain}`;
     }
 
     const domain = cleanEmail.split('@')[1];
-    if (!allowedDomains.includes(domain)) {
-      alert(`O e-mail deve pertencer a um dos domínios corporativos autorizados (@${allowedDomains.join(', @')}).`);
+    if (domain !== currentDomain) {
+      alert(`Você só pode atribuir papéis a e-mails da sua empresa (@${currentDomain}).`);
       return;
     }
 
@@ -112,7 +116,8 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
           ? ('Tecnologia da Informação' as const)
           : undefined,
       assignedAt: new Date().toISOString(),
-      assignedByEmail: 'admin@embrag.com.br',
+      tenantDomain: currentDomain,
+      assignedByEmail: currentUserEmail,
     };
 
     if (existingIndex >= 0) {
@@ -366,7 +371,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     Atribuir Perfil de TI para E-mail Corporativo
                   </span>
                   <span className="text-[11px] text-slate-400 font-mono">
-                    @{config.primaryDomain}
+                    @{currentDomain}
                   </span>
                 </div>
 
@@ -380,7 +385,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                       required
                       value={newRoleEmail}
                       onChange={(e) => setNewRoleEmail(e.target.value)}
-                      placeholder="usuario@embrag.com.br"
+                      placeholder={`usuario@${currentDomain}`}
                       className={`w-full px-3 py-2 rounded-lg border text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono ${
                         theme === 'dark'
                           ? 'bg-slate-900 border-slate-700 text-slate-100 placeholder-slate-500'
@@ -548,7 +553,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     Domínios Corporativos Autorizados
                   </h4>
                   <p className="text-xs text-slate-400 mt-1">
-                    Apenas contas Google com estes domínios conseguem fazer login no sistema.
+                    Empresas atendidas: Embrag e ASBRAS. Você edita nome/logo apenas da sua empresa (@{currentDomain}); a outra é configurada pelo admin dela.
                   </p>
                 </div>
                 <span className="text-[11px] text-slate-400 font-mono">OAuth 2.0</span>
@@ -573,6 +578,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                       </div>
                       <button
                         type="button"
+                        disabled
                         onClick={() => handleRemoveDomain(domain)}
                         className="p-1 text-slate-500 hover:text-rose-400 transition-colors rounded"
                         title="Remover domínio"
@@ -583,6 +589,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         type="text"
+                        disabled={domain !== currentDomain}
                         value={domainBrands[domain]?.name || ''}
                         onChange={(e) => setDomainBrands((prev) => ({
                           ...prev,
@@ -601,19 +608,28 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                         ) : (
                           <div className="h-8 w-8 rounded-md border border-dashed border-slate-700" />
                         )}
-                        <label className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold cursor-pointer hover:bg-emerald-500/20 transition-colors">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Upload className="w-3.5 h-3.5" />
-                            Selecionar imagem
+                        {domain === currentDomain ? (
+                          <label className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold cursor-pointer hover:bg-emerald-500/20 transition-colors">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Upload className="w-3.5 h-3.5" />
+                              Selecionar imagem
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              onChange={(event) => handleLogoUpload(domain, event)}
+                              className="hidden"
+                            />
+                          </label>
+                        ) : (
+                          <span
+                            className="ml-auto px-3 py-1.5 rounded-lg bg-slate-800/60 text-slate-500 border border-slate-800 text-xs font-semibold"
+                            title="A logo desta empresa é configurada pelo admin dela"
+                          >
+                            Somente leitura
                           </span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            onChange={(event) => handleLogoUpload(domain, event)}
-                            className="hidden"
-                          />
-                        </label>
-                        {domainBrands[domain]?.logoUrl && (
+                        )}
+                        {domain === currentDomain && domainBrands[domain]?.logoUrl && (
                           <button
                             type="button"
                             onClick={() => setDomainBrands((prev) => ({
@@ -629,6 +645,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                       </div>
                       <input
                         type="url"
+                        disabled={domain !== currentDomain}
                         value={domainBrands[domain]?.logoUrlLight || ''}
                         onChange={(e) => setDomainBrands((prev) => ({
                           ...prev,
@@ -639,6 +656,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                       />
                       <input
                         type="url"
+                        disabled={domain !== currentDomain}
                         value={domainBrands[domain]?.logoUrlDark || ''}
                         onChange={(e) => setDomainBrands((prev) => ({
                           ...prev,
@@ -652,8 +670,8 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                 ))}
               </div>
 
-              {/* Add Domain Input */}
-              <div className="flex gap-2 pt-2">
+              {/* Domínios fixos (Embrag e ASBRAS) */}
+              <div className="hidden">
                 <div className="relative flex-1">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-xs">
                     @

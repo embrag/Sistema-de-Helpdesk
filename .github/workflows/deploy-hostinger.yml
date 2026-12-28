@@ -1,0 +1,54 @@
+name: Deploy Helpdesk na Hostinger
+
+# A cada push na main: compila o Vite e envia o dist/ para a Hostinger via FTP.
+# Os dois subdomínios (helpdesk.embrag.com.br e helpdesk.asbras.org.br)
+# apontam para a mesma pasta, então um deploy atualiza os dois.
+#
+# Segredos necessários no GitHub (Settings → Secrets and variables → Actions):
+#   FTP_SERVER    ex.: ftp.helpdesk.embrag.com.br (ou o IP/host que o hPanel mostrar)
+#   FTP_USERNAME  usuário FTP criado no hPanel (Arquivos → Contas FTP),
+#                 restrito à pasta domains/helpdesk.embrag.com.br/public_html
+#   FTP_PASSWORD  senha dessa conta FTP
+#   FTP_DIR       pasta de destino no servidor, ex.: /public_html/
+#                 (ajuste conforme a raiz da conta FTP criada)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Build e deploy via FTP
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build de produção
+        run: npm run build
+
+      - name: Enviar dist/ para a Hostinger (FTP)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./dist/
+          server-dir: ${{ secrets.FTP_DIR }}
+          # Não apaga arquivos do servidor que não estejam no build
+          # (ex.: default.php). Troque para true se quiser espelho exato.
+          dangerous-clean-slate: false

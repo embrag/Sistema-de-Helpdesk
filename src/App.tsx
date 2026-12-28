@@ -11,13 +11,18 @@ import {
   subscribeToCloudComments,
   addCloudComment,
   saveCloudNotification,
-  subscribeToCloudConfig,
-  saveCloudConfig,
+  subscribeToTenantConfig,
+  saveTenantConfig,
+  subscribeToRoleAssignments,
+  saveRoleAssignment,
+  deleteRoleAssignment,
+  fetchUserRoleAssignment,
+  subscribeToCloudNotifications,
+  markCloudNotificationAsRead,
   assignTicketSafely,
   recordAuditLog,
   subscribeToEquipment,
   saveCloudEquipment,
-  deleteCloudEquipment,
   subscribeToEquipmentMovements,
   saveCloudEquipmentMovement,
   subscribeToDeliveryTerms,
@@ -78,6 +83,11 @@ import { ToastAlert } from './components/ToastAlert';
 import { EmailPreviewModal } from './components/EmailPreviewModal';
 import { useTheme } from './context/ThemeContext';
 import { logger } from './lib/monitoring';
+import {
+  ALLOWED_DOMAINS,
+  STATIC_TENANT_BRANDS,
+  brandForHostname,
+} from './lib/tenants';
 
 export default function App() {
   const { theme } = useTheme();
@@ -111,22 +121,50 @@ export default function App() {
     });
   }, []);
 
-  // Real-time Cloud Config (Domains, SLA & Role Assignments)
+  // Config/branding da empresa do usuário (/tenants/{dominio}) e,
+  // para admin, papéis da empresa (/roles filtrado por tenantDomain).
   useEffect(() => {
-    const unsubscribe = subscribeToCloudConfig((cloudConfig) => {
-      if (cloudConfig && cloudConfig.roleAssignments) {
-        setConfig((prev) => {
-          const merged = { ...prev, ...cloudConfig };
-          saveStoredConfig(merged);
-          return merged;
-        });
-      }
+    if (!currentUser) return;
+    const domain = currentUser.corporateDomain.toLowerCase();
+    const unsubTenant = subscribeToTenantConfig(domain, (tenant) => {
+      setConfig((prev) => {
+        const merged: CorporateConfig = {
+          ...prev,
+          primaryDomain: domain,
+          allowedDomains: [...ALLOWED_DOMAINS],
+          emailNotificationsEnabled:
+            tenant?.emailNotificationsEnabled ?? prev.emailNotificationsEnabled,
+          slaHours: tenant?.slaHours ?? prev.slaHours,
+          domainBrands: {
+            ...STATIC_TENANT_BRANDS,
+            ...prev.domainBrands,
+            ...(tenant
+              ? {
+                  [domain]: {
+                    name: tenant.name || STATIC_TENANT_BRANDS[domain]?.name || domain,
+                    logoUrl: tenant.logoUrl,
+                    logoUrlLight: tenant.logoUrlLight,
+                    logoUrlDark: tenant.logoUrlDark,
+                  },
+                }
+              : {}),
+          },
+        };
+        saveStoredConfig(merged);
+        return merged;
+      });
     });
-
+    const unsubRoles =
+      currentUser.role === 'admin'
+        ? subscribeToRoleAssignments(domain, (assignments) => {
+            setConfig((prev) => ({ ...prev, roleAssignments: assignments }));
+          })
+        : undefined;
     return () => {
-      if (unsubscribe) unsubscribe();
+      unsubTenant();
+      if (unsubRoles) unsubRoles();
     };
-  }, []);
+  }, [currentUser?.email, currentUser?.role, currentUser?.corporateDomain]);
 
   // Cross-tab real-time event sync via BroadcastChannel
   useEffect(() => {
@@ -214,9 +252,10 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
         if (firebaseUser && firebaseUser.email) {
-          const isCorp = validateCorporateDomain(firebaseUser.email, config.allowedDomains);
+          const isCorp = validateCorporateDomain(firebaseUser.email, [...ALLOWED_DOMAINS]);
           if (isCorp) {
-            const profile = buildUserProfile(firebaseUser, config.allowedDomains, config.roleAssignments);
+            const assignment = await fetchUserRoleAssignment(firebaseUser.email);
+            const profile = buildUserProfile(firebaseUser, [...ALLOWED_DOMAINS], assignment);
             setCurrentUser(profile);
             saveCachedUser(profile);
           } else {
@@ -224,8 +263,10 @@ export default function App() {
             setCurrentUser(null);
             saveCachedUser(null);
           }
-        } else if (!getCachedUser()) {
+        } else if (!import.meta.env.DEV) {
+          // Sem sessão Firebase não há usuário (cache só vale p/ demo local).
           setCurrentUser(null);
+          saveCachedUser(null);
         }
       } catch (err) {
         logger.error('Erro na verificação de autenticação', err);
@@ -243,7 +284,7 @@ export default function App() {
       unsubscribe();
       clearTimeout(timeout);
     };
-  }, [config.allowedDomains, config.roleAssignments]);
+  }, []);
 
   // Real-time Cloud Firestore ticket listener scoped by user role
   useEffect(() => {
@@ -266,68 +307,62 @@ export default function App() {
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [currentUser?.role, currentUser?.email]);
+  }, [currentUser?.role, currentUser?.email, currentUser?.corporateDomain]);
 
-  // Real-time Cloud Firestore inventory listener (Restricted to Administrators)
+  // Notificações do próprio usuário (filtradas no servidor)
   useEffect(() => {
-    if (!currentUser || currentUser.role !== 'admin') return;
-
-    const unsubscribeEq = subscribeToEquipment(
+    if (!currentUser) return;
+    return subscribeToCloudNotifications(
+      currentUser.email,
       currentUser.corporateDomain,
-      (cloudEquipments) => {
-        if (cloudEquipments.length > 0) {
-          setEquipments(cloudEquipments);
-          saveStoredEquipment(cloudEquipments);
-        } else {
-          // If Firestore is empty, seed initial equipment
-          const local = getStoredEquipment();
-          local.forEach((eq) => saveCloudEquipment(eq).catch(() => {}));
-        }
-      },
-      (err) => {
-        logger.warn('Fallback para cache de estoque:', err);
-      }
+      (cloudNotifications) => setNotifications(cloudNotifications)
     );
+  }, [currentUser?.email, currentUser?.corporateDomain]);
 
-    const unsubscribeMov = subscribeToEquipmentMovements(
-      null,
-      currentUser.corporateDomain,
-      (cloudMovements) => {
-        if (cloudMovements.length > 0) {
-          setMovements(cloudMovements);
-          saveStoredMovements(cloudMovements);
-        } else {
-          const local = getStoredMovements();
-          local.forEach((m) => saveCloudEquipmentMovement(m).catch(() => {}));
-        }
-      },
-      (err) => {
-        logger.warn('Fallback para cache de movimentações:', err);
-      }
-    );
+  // Estoque/movimentações: só staff. Termos: staff vê os da empresa;
+  // colaborador vê apenas os termos em que é destinatário.
+  useEffect(() => {
+    if (!currentUser) return;
+    const isStaff = currentUser.role === 'admin' || currentUser.role === 'agent';
+    const unsubscribers: Array<() => void> = [];
 
-    const unsubscribeTerms = subscribeToDeliveryTerms(
-      currentUser.corporateDomain,
-      (cloudTerms) => {
-        if (cloudTerms.length > 0) {
+    if (isStaff) {
+      unsubscribers.push(
+        subscribeToEquipment(
+          currentUser.corporateDomain,
+          (cloudEquipments) => {
+            setEquipments(cloudEquipments);
+            saveStoredEquipment(cloudEquipments);
+          },
+          (err) => logger.warn('Fallback para cache de estoque:', err)
+        ),
+        subscribeToEquipmentMovements(
+          null,
+          currentUser.corporateDomain,
+          (cloudMovements) => {
+            setMovements(cloudMovements);
+            saveStoredMovements(cloudMovements);
+          },
+          (err) => logger.warn('Fallback para cache de movimentações:', err)
+        )
+      );
+    }
+
+    unsubscribers.push(
+      subscribeToDeliveryTerms(
+        currentUser.corporateDomain,
+        currentUser.role,
+        currentUser.email,
+        (cloudTerms) => {
           setDeliveryTerms(cloudTerms);
           saveStoredDeliveryTerms(cloudTerms);
-        } else {
-          const local = getStoredDeliveryTerms();
-          local.forEach((t) => saveCloudDeliveryTerm(t).catch(() => {}));
-        }
-      },
-      (err) => {
-        logger.warn('Fallback para cache de termos:', err);
-      }
+        },
+        (err) => logger.warn('Fallback para cache de termos:', err)
+      )
     );
 
-    return () => {
-      unsubscribeEq();
-      unsubscribeMov();
-      unsubscribeTerms();
-    };
-  }, [currentUser?.role]);
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [currentUser?.role, currentUser?.email, currentUser?.corporateDomain]);
 
   // Real-time Cloud Firestore comments listener when a ticket is selected
   useEffect(() => {
@@ -336,19 +371,26 @@ export default function App() {
       return;
     }
 
-    const localComments = getStoredComments(selectedTicket.id);
+    const isStaff = currentUser?.role === 'admin' || currentUser?.role === 'agent';
+    const localComments = getStoredComments(selectedTicket.id).filter(
+      (c) => isStaff || !c.isInternalNote
+    );
     setCurrentComments(localComments);
 
-    const unsubscribe = subscribeToCloudComments(selectedTicket.id, (cloudComments) => {
-      if (cloudComments.length > 0) {
-        setCurrentComments(cloudComments);
+    const unsubscribe = subscribeToCloudComments(
+      selectedTicket.id,
+      currentUser?.role || 'user',
+      (cloudComments) => {
+        if (cloudComments.length > 0) {
+          setCurrentComments(cloudComments);
+        }
       }
-    });
+    );
 
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [selectedTicket?.id]);
+  }, [selectedTicket?.id, currentUser?.role]);
 
   const handleLogout = async () => {
     try {
@@ -369,8 +411,7 @@ export default function App() {
       return;
     }
 
-    const assigned = config.roleAssignments?.find((a) => a.email.toLowerCase() === email.toLowerCase());
-    const finalRole = assigned ? assigned.role : role;
+    const finalRole = role; // demo local apenas (DEV)
 
     const profile: UserProfile = {
       uid: `usr-${Date.now()}`,
@@ -378,10 +419,9 @@ export default function App() {
       email,
       role: finalRole,
       department:
-        assigned?.department ||
-        (finalRole === 'admin' || finalRole === 'agent'
+        finalRole === 'admin' || finalRole === 'agent'
           ? 'Tecnologia da Informação'
-          : 'Financeiro & Controladoria'),
+          : 'Financeiro & Controladoria',
       isCorporateVerified: true,
       corporateDomain: domain,
     };
@@ -399,7 +439,11 @@ export default function App() {
   // Notifications
   const handleMarkNotificationAsRead = (id: string) => {
     const updated = markNotificationAsRead(id);
-    setNotifications(updated);
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+    );
+    if (updated.length === 0) setNotifications(updated);
+    markCloudNotificationAsRead(id);
   };
 
   const handleMarkAllNotificationsAsRead = () => {
@@ -653,6 +697,7 @@ export default function App() {
     if (!selectedTicket || !currentUser) return;
 
     const newComment: TicketComment = {
+      tenantDomain: currentUser.corporateDomain,
       id: `com-${Date.now()}`,
       ticketId: selectedTicket.id,
       authorUid: currentUser.uid,
@@ -715,11 +760,11 @@ export default function App() {
     if (!isInternal && refreshed) {
       const recipientEmail =
         currentUser.email === refreshed.requesterEmail
-          ? refreshed.assignedToEmail || 'admin@embrag.com.br'
+          ? refreshed.assignedToEmail || `admin@${currentUser.corporateDomain}`
           : refreshed.requesterEmail;
       const recipientName =
         currentUser.email === refreshed.requesterEmail
-          ? refreshed.assignedToName || 'Equipe TI Embrag'
+          ? refreshed.assignedToName || 'Equipe de TI'
           : refreshed.requesterName;
 
       const notif = createNotification(
@@ -736,28 +781,48 @@ export default function App() {
     }
   };
 
-  const handleSaveConfig = (newConfig: CorporateConfig) => {
-    setConfig(newConfig);
-    saveStoredConfig(newConfig);
-    saveCloudConfig(newConfig).catch((e) => logger.warn('Sync cloud config', e));
+  const handleSaveConfig = async (newConfig: CorporateConfig) => {
+    if (!currentUser) return;
+    const domain = currentUser.corporateDomain.toLowerCase();
+    const brand = newConfig.domainBrands?.[domain];
+    const merged: CorporateConfig = {
+      ...newConfig,
+      primaryDomain: domain,
+      allowedDomains: [...ALLOWED_DOMAINS],
+    };
+    setConfig(merged);
+    saveStoredConfig(merged);
 
-    if (currentUser) {
-      const assigned = newConfig.roleAssignments?.find(
-        (a) => a.email.toLowerCase() === currentUser.email.toLowerCase()
+    try {
+      await saveTenantConfig(domain, {
+        name: brand?.name || STATIC_TENANT_BRANDS[domain]?.name || domain,
+        logoUrl: brand?.logoUrl,
+        logoUrlLight: brand?.logoUrlLight,
+        logoUrlDark: brand?.logoUrlDark,
+        emailNotificationsEnabled: newConfig.emailNotificationsEnabled,
+        slaHours: newConfig.slaHours,
+      });
+
+      // Papéis: grava/apaga somente os da empresa do admin.
+      const previous = config.roleAssignments || [];
+      const next = (newConfig.roleAssignments || []).filter(
+        (a) => a.email.toLowerCase().split('@')[1] === domain
       );
-      if (assigned && assigned.role !== currentUser.role) {
-        const updatedProfile: UserProfile = {
-          ...currentUser,
-          role: assigned.role,
-          department:
-            assigned.department ||
-            (assigned.role === 'admin' || assigned.role === 'agent'
-              ? 'Tecnologia da Informação'
-              : currentUser.department),
-        };
-        setCurrentUser(updatedProfile);
-        saveCachedUser(updatedProfile);
-      }
+      await Promise.all([
+        ...next.map((a) =>
+          saveRoleAssignment({ ...a, tenantDomain: domain, assignedByEmail: currentUser.email })
+        ),
+        ...previous
+          .filter(
+            (a) =>
+              a.email.toLowerCase().split('@')[1] === domain &&
+              !next.some((n) => n.email.toLowerCase() === a.email.toLowerCase())
+          )
+          .map((a) => deleteRoleAssignment(a.email)),
+      ]);
+    } catch (e) {
+      logger.warn('Sync cloud config/roles', { error: String(e) });
+      alert('Não foi possível salvar todas as configurações no Firestore. Verifique suas permissões.');
     }
   };
 
@@ -930,6 +995,7 @@ export default function App() {
         const merged: Equipment = {
           ...existing,
           ...item,
+          tenantDomain: currentUser?.corporateDomain || existing.tenantDomain,
           id: existing.id,
           updatedAt: nowIso,
         };
@@ -937,6 +1003,7 @@ export default function App() {
         count++;
       } else {
         const full: Equipment = {
+          tenantDomain: currentUser?.corporateDomain,
           id: `eqp-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
           internalCode: code,
           assetTag: item.assetTag || '',
@@ -1003,14 +1070,14 @@ export default function App() {
 
   // Public Layout: Unauthenticated State (Strictly Separated from Internal UI)
   if (!currentUser) {
+    const loginBrand = brandForHostname();
     return (
       <LoginView
-        allowedDomains={config.allowedDomains}
-        companyName={config.domainBrands?.[config.primaryDomain]?.name || 'Embrag S/A'}
-        logoUrl={config.domainBrands?.[config.primaryDomain]?.logoUrl}
-        logoUrlLight={config.domainBrands?.[config.primaryDomain]?.logoUrlLight}
-        logoUrlDark={config.domainBrands?.[config.primaryDomain]?.logoUrlDark}
-        roleAssignments={config.roleAssignments}
+        allowedDomains={[...ALLOWED_DOMAINS]}
+        companyName={loginBrand.name}
+        logoUrl={loginBrand.logoUrl}
+        logoUrlLight={loginBrand.logoUrlLight}
+        logoUrlDark={loginBrand.logoUrlDark}
         onLoginSuccess={(user) => {
           setCurrentUser(user);
           saveCachedUser(user);
@@ -1036,20 +1103,20 @@ export default function App() {
         currentView={viewMode}
         companyName={
           config.domainBrands?.[currentUser.corporateDomain]?.name ||
-          config.domainBrands?.[config.primaryDomain]?.name ||
-          'Embrag S/A'
+          STATIC_TENANT_BRANDS[currentUser.corporateDomain]?.name ||
+          currentUser.corporateDomain
         }
         logoUrl={
           config.domainBrands?.[currentUser.corporateDomain]?.logoUrl ||
-          config.domainBrands?.[config.primaryDomain]?.logoUrl
+          STATIC_TENANT_BRANDS[currentUser.corporateDomain]?.logoUrl
         }
         logoUrlLight={
           config.domainBrands?.[currentUser.corporateDomain]?.logoUrlLight ||
-          config.domainBrands?.[config.primaryDomain]?.logoUrlLight
+          STATIC_TENANT_BRANDS[currentUser.corporateDomain]?.logoUrlLight
         }
         logoUrlDark={
           config.domainBrands?.[currentUser.corporateDomain]?.logoUrlDark ||
-          config.domainBrands?.[config.primaryDomain]?.logoUrlDark
+          STATIC_TENANT_BRANDS[currentUser.corporateDomain]?.logoUrlDark
         }
         onViewChange={(v) => setViewMode(v)}
         currentUser={currentUser}
@@ -1082,7 +1149,7 @@ export default function App() {
           onClearAllNotifications={handleClearAllNotifications}
           onSelectTicketById={handleSelectTicketById}
           onPreviewEmail={(notif) => setPreviewEmailNotif(notif)}
-          allowedDomains={config.allowedDomains}
+          allowedDomains={[...ALLOWED_DOMAINS]}
         />
 
         {/* Dynamic Page Container: Responsive and full width for modern Kanban */}
@@ -1161,6 +1228,8 @@ export default function App() {
       {isSettingsOpen && currentUser.role === 'admin' && (
         <AdminSettingsModal
           config={config}
+          currentDomain={currentUser.corporateDomain}
+          currentUserEmail={currentUser.email}
           onClose={() => setIsSettingsOpen(false)}
           onSaveConfig={handleSaveConfig}
         />

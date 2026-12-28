@@ -140,11 +140,22 @@ export interface AuditLogEntry {
 
 export interface UserRoleAssignment {
   email: string;
+  tenantDomain?: string; // empresa do usuário (domínio do e-mail)
   role: UserRole; // 'admin' (Admin TI) | 'agent' (Técnico TI) | 'user' (Colaborador)
   name?: string;
   department?: Department;
   assignedAt: string;
   assignedByEmail: string;
+}
+
+// Documento /tenants/{dominio}: configuração/branding de uma empresa.
+export interface TenantConfig {
+  name: string;
+  logoUrl?: string;
+  logoUrlLight?: string;
+  logoUrlDark?: string;
+  emailNotificationsEnabled?: boolean;
+  slaHours?: CorporateConfig['slaHours'];
 }
 
 export interface CorporateConfig {

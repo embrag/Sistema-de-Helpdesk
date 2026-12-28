@@ -25,6 +25,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import {
   AuditLogEntry,
   CorporateConfig,
+  TenantConfig,
   Department,
   HelpdeskNotification,
   Ticket,
@@ -37,6 +38,7 @@ import {
   DeliveryTerm,
 } from '../types';
 import { logger } from './monitoring';
+import { ALLOWED_DOMAINS } from './tenants';
 
 // Initialize Firebase App instance safely
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -44,10 +46,13 @@ export const auth = getAuth(app);
 // Critical: must pass firestoreDatabaseId
 export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
 
-// Test connection on boot
+// Sem leitura pública: se houver usuário logado, lê o próprio papel
+// (permitido pelas regras); deslogado, não faz nenhuma leitura.
 export async function testFirestoreConnection(): Promise<boolean> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    const email = auth.currentUser?.email?.toLowerCase();
+    if (!email) return true;
+    await getDocFromServer(doc(db, 'roles', email));
     logger.info('Cloud Firestore conectado com sucesso.');
     return true;
   } catch (error) {
@@ -137,41 +142,63 @@ export function validateCorporateDomain(email: string | null | undefined, allowe
   return allowedDomains.some((d) => d.toLowerCase().trim() === domain);
 }
 
+export const BOOTSTRAP_ADMIN_EMAIL = 'admin@embrag.com.br';
+
+function currentTenantDomain(fallback?: string): string {
+  const email = auth.currentUser?.email?.toLowerCase() || '';
+  return email.split('@')[1] || fallback?.toLowerCase() || '';
+}
+
+function withTenant<T extends { tenantDomain?: string }>(data: T, fallback?: string): T {
+  return { ...data, tenantDomain: currentTenantDomain(data.tenantDomain || fallback) };
+}
+
+/** Busca o papel em /roles/{email}. Sem documento = colaborador comum. */
+export async function fetchUserRoleAssignment(
+  email: string
+): Promise<UserRoleAssignment | null> {
+  const normalized = email.toLowerCase().trim();
+  const domain = normalized.split('@')[1] || '';
+  if (normalized === BOOTSTRAP_ADMIN_EMAIL) {
+    return {
+      email: normalized,
+      tenantDomain: domain,
+      role: 'admin',
+      name: 'Administrador Geral TI',
+      department: 'Tecnologia da Informação',
+      assignedAt: '',
+      assignedByEmail: 'bootstrap',
+    };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'roles', normalized));
+    if (!snap.exists()) return null;
+    const data = snap.data() as UserRoleAssignment;
+    if ((data.tenantDomain || domain).toLowerCase() !== domain) return null;
+    return { ...data, email: normalized, tenantDomain: domain };
+  } catch (error) {
+    logger.warn('Não foi possível ler o papel do usuário:', { error: String(error) });
+    return null;
+  }
+}
+
 export function buildUserProfile(
   user: User,
   allowedDomains: string[],
-  roleAssignments?: UserRoleAssignment[]
+  roleAssignments?: UserRoleAssignment[] | UserRoleAssignment | null
 ): UserProfile {
   const email = (user.email || '').toLowerCase().trim();
   const domain = email.split('@')[1] || '';
   const isCorporate = validateCorporateDomain(email, allowedDomains);
 
-  let role: UserRole = 'user';
-  let assignedDept: Department | undefined = undefined;
-
-  // 1. Check custom configured corporate roles table first
-  if (roleAssignments && roleAssignments.length > 0) {
-    const customAssignment = roleAssignments.find(
-      (a) => a.email.toLowerCase().trim() === email
-    );
-    if (customAssignment) {
-      role = customAssignment.role;
-      assignedDept = customAssignment.department;
-    }
-  }
-
-  // 2. Fallback for primary admin accounts if not explicitly set
-  if (role === 'user') {
-    if (
-      email === 'admin@embrag.com.br' ||
-      email.startsWith('ti@') ||
-      email.startsWith('admin@')
-    ) {
-      role = 'admin';
-    } else if (email.includes('suporte') || email.includes('helpdesk')) {
-      role = 'agent';
-    }
-  }
+  // Papel vem somente de /roles/{email} (ou do bootstrap admin@embrag.com.br).
+  // Nunca deduzir papel por prefixo de e-mail.
+  const assignment = Array.isArray(roleAssignments)
+    ? roleAssignments.find((a) => a.email.toLowerCase().trim() === email)
+    : roleAssignments;
+  const role: UserRole =
+    email === BOOTSTRAP_ADMIN_EMAIL ? 'admin' : assignment?.role || 'user';
+  const assignedDept: Department | undefined = assignment?.department;
 
   return {
     uid: user.uid,
@@ -186,8 +213,7 @@ export function buildUserProfile(
 }
 
 export async function signInWithGoogleCorporate(
-  allowedDomains: string[],
-  roleAssignments?: UserRoleAssignment[]
+  allowedDomains: string[] = [...ALLOWED_DOMAINS]
 ): Promise<UserProfile> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
@@ -201,7 +227,8 @@ export async function signInWithGoogleCorporate(
       throw new UnauthorizedCorporateDomainError(email, userDomain, allowedDomains);
     }
 
-    return buildUserProfile(user, allowedDomains, roleAssignments);
+    const assignment = await fetchUserRoleAssignment(email);
+    return buildUserProfile(user, allowedDomains, assignment);
   } catch (error: any) {
     if (error instanceof UnauthorizedCorporateDomainError) {
       throw error;
@@ -231,34 +258,19 @@ export function subscribeToCloudTickets(
   onUpdate: (tickets: Ticket[]) => void,
   onError?: (error: any) => void
 ) {
-  // Use simple single-field order to avoid requiring custom composite indexes
-  const q = query(collection(db, 'tickets'), orderBy('createdAt', 'desc'));
+  const tenant = tenantDomain.toLowerCase();
+  const base = [where('tenantDomain', '==', tenant)];
+  if (userRole === 'user') {
+    base.push(where('requesterEmail', '==', userEmail.toLowerCase().trim()));
+  }
+  const q = query(collection(db, 'tickets'), ...base, orderBy('createdAt', 'desc'));
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const allTickets: Ticket[] = [];
-      snapshot.forEach((doc) => {
-        allTickets.push(doc.data() as Ticket);
-      });
-
-      // Stable descending order
-      allTickets.sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      const tenantTickets = allTickets.filter((ticket) =>
-        (ticket.tenantDomain || 'embrag.com.br').toLowerCase() === tenantDomain.toLowerCase()
-      );
-
-      if (userRole === 'user') {
-        const normalized = userEmail.toLowerCase().trim();
-        const myTickets = tenantTickets.filter(
-          (t) => (t.requesterEmail || '').toLowerCase().trim() === normalized
-        );
-        onUpdate(myTickets);
-      } else {
-        onUpdate(tenantTickets);
-      }
+      const tickets = snapshot.docs.map((d) => d.data() as Ticket);
+      tickets.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onUpdate(tickets);
     },
     (err) => {
       logger.warn('Erro ou fallback de conexão Cloud Firestore ao listar chamados:', { error: String(err) });
@@ -272,7 +284,7 @@ export function subscribeToCloudTickets(
  */
 export async function saveCloudTicket(ticket: Ticket): Promise<void> {
   try {
-    await setDoc(doc(db, 'tickets', ticket.id), ticket);
+    await setDoc(doc(db, 'tickets', ticket.id), withTenant(ticket, ticket.requesterEmail?.split('@')[1]));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `tickets/${ticket.id}`);
   }
@@ -360,19 +372,14 @@ export function subscribeToAuditLogs(
   tenantDomain: string,
   onUpdate: (logs: AuditLogEntry[]) => void
 ) {
-  const q = query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'));
+  const q = query(
+    collection(db, 'audit_logs'),
+    where('tenantDomain', '==', tenantDomain.toLowerCase()),
+    orderBy('timestamp', 'desc')
+  );
   return onSnapshot(
     q,
-    (snapshot) => {
-      const logs: AuditLogEntry[] = [];
-      snapshot.forEach((doc) => {
-        const log = doc.data() as AuditLogEntry;
-        if ((log.tenantDomain || 'embrag.com.br').toLowerCase() === tenantDomain.toLowerCase()) {
-          logs.push(log);
-        }
-      });
-      onUpdate(logs);
-    },
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as AuditLogEntry)),
     (err) => {
       logger.warn('Aviso ao escutar logs de auditoria:', { error: String(err) });
     }
@@ -384,21 +391,18 @@ export function subscribeToAuditLogs(
  */
 export function subscribeToCloudComments(
   ticketId: string,
+  userRole: UserRole,
   onUpdate: (comments: TicketComment[]) => void
 ) {
+  const constraints = userRole === 'user' ? [where('isInternalNote', '==', false)] : [];
   const q = query(
     collection(db, 'tickets', ticketId, 'comments'),
+    ...constraints,
     orderBy('createdAt', 'asc')
   );
   return onSnapshot(
     q,
-    (snapshot) => {
-      const comments: TicketComment[] = [];
-      snapshot.forEach((doc) => {
-        comments.push(doc.data() as TicketComment);
-      });
-      onUpdate(comments);
-    },
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as TicketComment)),
     (err) => {
       console.warn('Erro ao escutar comentários do Cloud Firestore:', err);
     }
@@ -449,42 +453,97 @@ export async function addCloudComment(
  */
 export async function saveCloudNotification(notification: HelpdeskNotification): Promise<void> {
   try {
-    const tenantDomain =
-      notification.tenantDomain ||
-      (notification.recipientEmail || '').split('@')[1]?.toLowerCase() ||
-      'embrag.com.br';
-    await setDoc(doc(db, 'notifications', notification.id), { ...notification, tenantDomain });
+    await setDoc(
+      doc(db, 'notifications', notification.id),
+      withTenant(notification, notification.recipientEmail?.split('@')[1])
+    );
   } catch (error) {
     console.warn('Aviso ao sincronizar notificação na nuvem:', error);
+  }
+}
+
+/** Notificações do próprio usuário, filtradas no servidor. */
+export function subscribeToCloudNotifications(
+  userEmail: string,
+  tenantDomain: string,
+  onUpdate: (notifications: HelpdeskNotification[]) => void
+) {
+  const q = query(
+    collection(db, 'notifications'),
+    where('tenantDomain', '==', tenantDomain.toLowerCase()),
+    where('recipientEmail', '==', userEmail.toLowerCase().trim()),
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as HelpdeskNotification)),
+    (err) => console.warn('Aviso ao escutar notificações:', err)
+  );
+}
+
+export async function markCloudNotificationAsRead(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', id), { read: true });
+  } catch (error) {
+    console.warn('Aviso ao marcar notificação como lida:', error);
   }
 }
 
 /**
  * Real-time listener for corporate configuration and role assignments
  */
-export function subscribeToCloudConfig(onUpdate: (config: CorporateConfig) => void) {
+export function subscribeToTenantConfig(
+  tenantDomain: string,
+  onUpdate: (config: TenantConfig | null) => void
+) {
   return onSnapshot(
-    doc(db, 'config', 'corporate'),
-    (snapshot) => {
-      if (snapshot.exists()) {
-        onUpdate(snapshot.data() as CorporateConfig);
-      }
-    },
-    (err) => {
-      console.warn('Configuração corporativa na nuvem em modo fallback:', err);
-    }
+    doc(db, 'tenants', tenantDomain.toLowerCase()),
+    (snapshot) => onUpdate(snapshot.exists() ? (snapshot.data() as TenantConfig) : null),
+    (err) => console.warn('Configuração da empresa em modo fallback:', err)
   );
 }
 
-/**
- * Save corporate configuration and role assignments to Cloud Firestore
- */
-export async function saveCloudConfig(config: CorporateConfig): Promise<void> {
-  try {
-    await setDoc(doc(db, 'config', 'corporate'), config);
-  } catch (error) {
-    console.warn('Erro ao salvar configuração no Cloud Firestore:', error);
-  }
+export async function saveTenantConfig(
+  tenantDomain: string,
+  config: TenantConfig
+): Promise<void> {
+  // O Firestore rejeita campos undefined; remove os vazios (ex.: logo não enviada).
+  const clean = Object.fromEntries(
+    Object.entries(config).filter(([, value]) => value !== undefined)
+  );
+  await setDoc(doc(db, 'tenants', tenantDomain.toLowerCase()), clean, { merge: true });
+}
+
+/** Papéis da empresa do admin (regras só permitem ao admin da empresa). */
+export function subscribeToRoleAssignments(
+  tenantDomain: string,
+  onUpdate: (assignments: UserRoleAssignment[]) => void
+) {
+  const q = query(
+    collection(db, 'roles'),
+    where('tenantDomain', '==', tenantDomain.toLowerCase())
+  );
+  return onSnapshot(
+    q,
+    (snapshot) =>
+      onUpdate(
+        snapshot.docs.map((d) => ({ ...(d.data() as UserRoleAssignment), email: d.id }))
+      ),
+    (err) => console.warn('Aviso ao escutar papéis:', err)
+  );
+}
+
+export async function saveRoleAssignment(assignment: UserRoleAssignment): Promise<void> {
+  const email = assignment.email.toLowerCase().trim();
+  await setDoc(doc(db, 'roles', email), {
+    ...assignment,
+    email,
+    tenantDomain: (assignment.tenantDomain || email.split('@')[1] || '').toLowerCase(),
+  });
+}
+
+export async function deleteRoleAssignment(email: string): Promise<void> {
+  await deleteDoc(doc(db, 'roles', email.toLowerCase().trim()));
 }
 
 // ==========================================
@@ -499,19 +558,14 @@ export function subscribeToEquipment(
   onUpdate: (equipments: Equipment[]) => void,
   onError?: (err: any) => void
 ) {
-  const q = query(collection(db, 'inventory'), orderBy('updatedAt', 'desc'));
+  const q = query(
+    collection(db, 'inventory'),
+    where('tenantDomain', '==', tenantDomain.toLowerCase()),
+    orderBy('updatedAt', 'desc')
+  );
   return onSnapshot(
     q,
-    (snapshot) => {
-      const equipments: Equipment[] = [];
-      snapshot.forEach((docSnap) => {
-        const equipment = docSnap.data() as Equipment;
-        if ((equipment.tenantDomain || 'embrag.com.br').toLowerCase() === tenantDomain.toLowerCase()) {
-          equipments.push(equipment);
-        }
-      });
-      onUpdate(equipments);
-    },
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as Equipment)),
     (err) => {
       console.warn('Fallback no listener de equipamentos do Firestore:', err);
       if (onError) onError(err);
@@ -524,7 +578,7 @@ export function subscribeToEquipment(
  */
 export async function saveCloudEquipment(equipment: Equipment): Promise<void> {
   try {
-    await setDoc(doc(db, 'inventory', equipment.id), equipment);
+    await setDoc(doc(db, 'inventory', equipment.id), withTenant(equipment));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `inventory/${equipment.id}`);
   }
@@ -550,21 +604,12 @@ export function subscribeToEquipmentMovements(
   onUpdate: (movements: EquipmentMovement[]) => void,
   onError?: (err: any) => void
 ) {
-  const q = query(collection(db, 'inventory_movements'), orderBy('timestamp', 'desc'));
+  const constraints = [where('tenantDomain', '==', tenantDomain.toLowerCase())];
+  if (equipmentId) constraints.push(where('equipmentId', '==', equipmentId));
+  const q = query(collection(db, 'inventory_movements'), ...constraints, orderBy('timestamp', 'desc'));
   return onSnapshot(
     q,
-    (snapshot) => {
-      const movements: EquipmentMovement[] = [];
-      snapshot.forEach((docSnap) => {
-        const item = docSnap.data() as EquipmentMovement;
-        const inTenant =
-          (item.tenantDomain || 'embrag.com.br').toLowerCase() === tenantDomain.toLowerCase();
-        if (inTenant && (!equipmentId || item.equipmentId === equipmentId)) {
-          movements.push(item);
-        }
-      });
-      onUpdate(movements);
-    },
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as EquipmentMovement)),
     (err) => {
       console.warn('Fallback no listener de movimentações:', err);
       if (onError) onError(err);
@@ -577,7 +622,7 @@ export function subscribeToEquipmentMovements(
  */
 export async function saveCloudEquipmentMovement(movement: EquipmentMovement): Promise<void> {
   try {
-    await setDoc(doc(db, 'inventory_movements', movement.id), movement);
+    await setDoc(doc(db, 'inventory_movements', movement.id), withTenant(movement));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `inventory_movements/${movement.id}`);
   }
@@ -588,22 +633,19 @@ export async function saveCloudEquipmentMovement(movement: EquipmentMovement): P
  */
 export function subscribeToDeliveryTerms(
   tenantDomain: string,
+  userRole: UserRole,
+  userEmail: string,
   onUpdate: (terms: DeliveryTerm[]) => void,
   onError?: (err: any) => void
 ) {
-  const q = query(collection(db, 'delivery_terms'), orderBy('createdAt', 'desc'));
+  const constraints = [where('tenantDomain', '==', tenantDomain.toLowerCase())];
+  if (userRole === 'user') {
+    constraints.push(where('recipientEmail', '==', userEmail.toLowerCase().trim()));
+  }
+  const q = query(collection(db, 'delivery_terms'), ...constraints, orderBy('createdAt', 'desc'));
   return onSnapshot(
     q,
-    (snapshot) => {
-      const terms: DeliveryTerm[] = [];
-      snapshot.forEach((docSnap) => {
-        const term = docSnap.data() as DeliveryTerm;
-        if ((term.tenantDomain || 'embrag.com.br').toLowerCase() === tenantDomain.toLowerCase()) {
-          terms.push(term);
-        }
-      });
-      onUpdate(terms);
-    },
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as DeliveryTerm)),
     (err) => {
       console.warn('Fallback no listener de termos de entrega:', err);
       if (onError) onError(err);
@@ -616,7 +658,7 @@ export function subscribeToDeliveryTerms(
  */
 export async function saveCloudDeliveryTerm(term: DeliveryTerm): Promise<void> {
   try {
-    await setDoc(doc(db, 'delivery_terms', term.id), term);
+    await setDoc(doc(db, 'delivery_terms', term.id), withTenant(term, term.recipientEmail?.split('@')[1]));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `delivery_terms/${term.id}`);
   }

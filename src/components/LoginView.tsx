@@ -10,7 +10,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { signInWithGoogleCorporate, UnauthorizedCorporateDomainError } from '../lib/firebase';
-import { UserProfile, UserRoleAssignment } from '../types';
+import { UserProfile } from '../types';
 import { EmbragLogo } from './EmbragLogo';
 import { useTheme } from '../context/ThemeContext';
 
@@ -20,18 +20,16 @@ interface LoginViewProps {
   logoUrl?: string;
   logoUrlLight?: string;
   logoUrlDark?: string;
-  roleAssignments?: UserRoleAssignment[];
   onLoginSuccess: (user: UserProfile) => void;
   mockLogin: (role: 'admin' | 'user' | 'agent', email: string, name: string) => void;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
   allowedDomains,
-  companyName = 'Embrag S/A',
+  companyName = 'Helpdesk',
   logoUrl,
   logoUrlLight,
   logoUrlDark,
-  roleAssignments,
   onLoginSuccess,
   mockLogin,
 }) => {
@@ -43,7 +41,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoading(true);
     setErrorMessage(null);
     try {
-      const user = await signInWithGoogleCorporate(allowedDomains, roleAssignments);
+      const user = await signInWithGoogleCorporate(allowedDomains);
       onLoginSuccess(user);
     } catch (err: any) {
       if (err instanceof UnauthorizedCorporateDomainError) {
@@ -200,7 +198,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               <span>Acesso restrito a contas corporativas</span>
               <span className="font-mono text-emerald-500 font-semibold">
-                @{allowedDomains[0] || 'embrag.com.br'}
+                {allowedDomains.map((d) => `@${d}`).join(' ou ')}
               </span>
             </div>
           </div>

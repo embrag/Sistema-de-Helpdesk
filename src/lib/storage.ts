@@ -1,3 +1,4 @@
+import { ALLOWED_DOMAINS, STATIC_TENANT_BRANDS } from './tenants';
 import {
   CorporateConfig,
   Ticket,
@@ -22,50 +23,13 @@ const STORAGE_KEYS = {
 
 export const DEFAULT_CONFIG: CorporateConfig = {
   primaryDomain: 'embrag.com.br',
-  allowedDomains: ['embrag.com.br'],
-  domainBrands: {
-    'embrag.com.br': {
-      name: 'Embrag S/A',
-      logoUrlLight: '/assets/embrag-logo-light.png',
-      logoUrlDark: '/assets/embrag-logo-dark.png',
-    },
-  },
+  allowedDomains: [...ALLOWED_DOMAINS],
+  domainBrands: { ...STATIC_TENANT_BRANDS },
   allowAdminEmergencyBypass: false,
   emailNotificationsEnabled: true,
-  roleAssignments: [
-    {
-      email: 'admin@embrag.com.br',
-      role: 'admin',
-      name: 'Administrador Geral TI',
-      department: 'Tecnologia da Informação',
-      assignedAt: '2026-11-09T00:00:00.000Z',
-      assignedByEmail: 'sistema@embrag.com.br',
-    },
-    {
-      email: 'ti@embrag.com.br',
-      role: 'admin',
-      name: 'Coordenação de TI',
-      department: 'Tecnologia da Informação',
-      assignedAt: '2026-11-09T00:00:00.000Z',
-      assignedByEmail: 'sistema@embrag.com.br',
-    },
-    {
-      email: 'suporte@embrag.com.br',
-      role: 'agent',
-      name: 'Equipe de Suporte Técnico',
-      department: 'Tecnologia da Informação',
-      assignedAt: '2026-11-09T00:00:00.000Z',
-      assignedByEmail: 'admin@embrag.com.br',
-    },
-    {
-      email: 'carlos.mendes@embrag.com.br',
-      role: 'agent',
-      name: 'Carlos Mendes (Técnico de Redes)',
-      department: 'Tecnologia da Informação',
-      assignedAt: '2026-11-09T00:00:00.000Z',
-      assignedByEmail: 'admin@embrag.com.br',
-    },
-  ],
+  // Papéis reais ficam em /roles/{email} no Firestore; nada de papel
+  // embutido no código/localStorage.
+  roleAssignments: [],
   slaHours: {
     baixa: 48,
     media: 24,
@@ -208,9 +172,8 @@ export function getStoredConfig(): CorporateConfig {
     const raw = localStorage.getItem(STORAGE_KEYS.CONFIG);
     if (raw) {
       const parsed: CorporateConfig = JSON.parse(raw);
-      if (!parsed.roleAssignments || parsed.roleAssignments.length === 0) {
-        parsed.roleAssignments = DEFAULT_CONFIG.roleAssignments;
-      }
+      parsed.allowedDomains = [...ALLOWED_DOMAINS];
+      parsed.roleAssignments = parsed.roleAssignments || [];
       parsed.domainBrands = {
         ...DEFAULT_CONFIG.domainBrands,
         ...(parsed.domainBrands || {}),

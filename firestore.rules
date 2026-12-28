@@ -1,95 +1,205 @@
 rules_version = '2';
+
+// ============================================================
+// Helpdesk multi-empresa (multi-tenant)
+// - Cada empresa = um domínio de e-mail (tenantDomain).
+// - Papéis ficam em /roles/{email}: { email, role, tenantDomain }
+//   role: 'admin' | 'agent' | 'user'
+// - Configuração/branding de cada empresa fica em /tenants/{dominio}:
+//   { name, logoUrl, logoUrlLight, logoUrlDark, slaHours, ... }
+//   Leitura: usuários da própria empresa. Escrita: só admin dela.
+// - Bootstrap: admin@embrag.com.br é admin mesmo sem doc em /roles,
+//   para nunca ficar sem acesso. Troque/remova quando houver outro admin.
+// ============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    function authenticated() {
-      return request.auth != null;
-    }
 
-    function emailMatchesTenant(tenantDomain) {
-      return authenticated()
+    // ---------- helpers ----------
+    function signedIn() {
+      return request.auth != null
         && request.auth.token.email != null
-        && request.auth.token.email.matches('.*@' + tenantDomain + '$');
+        && request.auth.token.email_verified == true;
     }
 
-    function canAccessTenantDocument() {
-      return (
-        (
-          resource.data.tenantDomain != null
-          && emailMatchesTenant(resource.data.tenantDomain)
-        )
-        ||
-        (
-          resource.data.tenantDomain == null
-          && emailMatchesTenant('embrag.com.br')
-        )
-      );
+    function myEmail() {
+      return request.auth.token.email.lower();
     }
 
-    function canCreateTenantDocument() {
-      return request.resource.data.tenantDomain != null
-        && emailMatchesTenant(request.resource.data.tenantDomain);
+    function myDomain() {
+      return myEmail().split('@')[1];
     }
 
+    function isBootstrapAdmin() {
+      return signedIn() && myEmail() == 'admin@embrag.com.br';
+    }
+
+    function roleDoc() {
+      return get(/databases/$(database)/documents/roles/$(myEmail())).data;
+    }
+
+    function hasRoleDoc() {
+      return exists(/databases/$(database)/documents/roles/$(myEmail()));
+    }
+
+    function myRole() {
+      return hasRoleDoc() ? roleDoc().role : 'user';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (signedIn() && hasRoleDoc()
+            && roleDoc().tenantDomain == myDomain()
+            && roleDoc().role == 'admin');
+    }
+
+    function isStaff() {
+      return isAdmin()
+        || (signedIn() && hasRoleDoc()
+            && roleDoc().tenantDomain == myDomain()
+            && roleDoc().role == 'agent');
+    }
+
+    // Documento pertence à empresa do usuário logado
+    function sameTenant(data) {
+      return signedIn()
+        && data.tenantDomain is string
+        && data.tenantDomain.lower() == myDomain();
+    }
+
+    function creatingInMyTenant() {
+      return sameTenant(request.resource.data);
+    }
+
+    function keepingTenant() {
+      return request.resource.data.tenantDomain == resource.data.tenantDomain;
+    }
+
+    // ---------- papéis ----------
+    match /roles/{email} {
+      // Cada um lê o próprio papel; admin lê os da empresa dele
+      allow read: if signedIn() && (myEmail() == email
+        || (isAdmin() && resource.data.tenantDomain == myDomain()));
+      // Só admin da empresa cria/altera papéis dela
+      allow create, update: if isAdmin()
+        && request.resource.data.tenantDomain == myDomain()
+        && request.resource.data.email == email;
+      allow delete: if isAdmin() && resource.data.tenantDomain == myDomain();
+    }
+
+    // ---------- configuração/branding por empresa ----------
+    match /tenants/{domain} {
+      // Usuários da empresa leem a própria configuração (logo, SLA etc.)
+      allow read: if signedIn() && domain == myDomain();
+      // Só admin da empresa altera
+      allow create, update: if isAdmin() && domain == myDomain();
+      allow delete: if false;
+    }
+
+    // Config antiga (transição): leitura só de staff, escrita só admin.
+    // Depois de migrar para /tenants + /roles, apague esta coleção.
+    match /config/{configId} {
+      allow read: if isStaff();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------- chamados ----------
     match /tickets/{ticketId} {
-      allow read: if canAccessTenantDocument();
-      allow create: if canCreateTenantDocument();
-      allow update: if canCreateTenantDocument() && canAccessTenantDocument();
+      // Staff vê todos da empresa; colaborador só os próprios
+      allow read: if sameTenant(resource.data)
+        && (isStaff() || resource.data.requesterEmail == myEmail());
+
+      allow create: if creatingInMyTenant()
+        && request.resource.data.requesterEmail == myEmail();
+
+      // Staff atualiza qualquer campo; solicitante só campos seguros
+      allow update: if sameTenant(resource.data) && keepingTenant()
+        && (isStaff()
+          || (resource.data.requesterEmail == myEmail()
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['commentsCount', 'updatedAt', 'status', 'resolvedAt', 'closedAt'])
+              && request.resource.data.status in ['novo', 'fechado']));
+
       allow delete: if false;
 
       match /comments/{commentId} {
-        allow read: if canAccessTenantDocument();
-        allow create: if canCreateTenantDocument();
-        allow update: if canCreateTenantDocument() && canAccessTenantDocument();
-        allow delete: if false;
+        function parentTicket() {
+          return get(/databases/$(database)/documents/tickets/$(ticketId)).data;
+        }
+        function canSeeTicket() {
+          return sameTenant(parentTicket())
+            && (isStaff() || parentTicket().requesterEmail == myEmail());
+        }
+
+        // Nota interna só para staff
+        allow read: if canSeeTicket()
+          && (isStaff() || resource.data.isInternalNote == false);
+
+        allow create: if canSeeTicket()
+          && creatingInMyTenant()
+          && request.resource.data.authorEmail == myEmail()
+          && (request.resource.data.isInternalNote == false || isStaff());
+
+        allow update, delete: if false;
       }
     }
 
+    // ---------- notificações ----------
     match /notifications/{notificationId} {
-      allow read: if canAccessTenantDocument();
-      allow create: if canCreateTenantDocument();
-      allow update: if canCreateTenantDocument() && canAccessTenantDocument();
+      allow read: if sameTenant(resource.data)
+        && resource.data.recipientEmail == myEmail();
+      allow create: if creatingInMyTenant();
+      // Destinatário só marca como lida
+      allow update: if sameTenant(resource.data)
+        && resource.data.recipientEmail == myEmail()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['read']);
       allow delete: if false;
     }
 
-    match /config/{configId} {
-      allow read: if authenticated();
-      allow create, update: if authenticated();
-      allow delete: if false;
-    }
-
-    match /audit_logs/{logId} {
-      allow read: if canAccessTenantDocument();
-      allow create: if canCreateTenantDocument();
-      allow update, delete: if false; // Audit logs remain strictly immutable
-    }
-
-    // Tech Inventory - Restricted to administrators for management & custody tracking
+    // ---------- estoque tecnológico (só staff; escrita só admin) ----------
     match /inventory/{equipmentId} {
-      allow read: if canAccessTenantDocument();
-      allow create: if canCreateTenantDocument();
-      allow update: if canCreateTenantDocument() && canAccessTenantDocument();
+      allow read: if sameTenant(resource.data) && isStaff();
+      allow create: if creatingInMyTenant() && isAdmin();
+      allow update: if sameTenant(resource.data) && keepingTenant() && isAdmin();
       allow delete: if false;
     }
 
     match /inventory_movements/{movementId} {
-      allow read: if canAccessTenantDocument();
-      allow create: if canCreateTenantDocument();
-      allow update, delete: if false; // Inventory movement history is strictly immutable
+      allow read: if sameTenant(resource.data) && isStaff();
+      allow create: if creatingInMyTenant() && isAdmin();
+      allow update, delete: if false; // histórico imutável
     }
 
-    // Delivery Terms & Employee Digital Signatures
+    // ---------- termos de entrega ----------
     match /delivery_terms/{termId} {
-      allow read: if canAccessTenantDocument();
-      allow create: if canCreateTenantDocument();
-      allow update: if canCreateTenantDocument() && canAccessTenantDocument();
+      // Staff lê todos da empresa; destinatário lê o próprio termo
+      allow read: if sameTenant(resource.data)
+        && (isStaff() || resource.data.recipientEmail == myEmail());
+      allow create: if creatingInMyTenant() && isAdmin();
+      // Admin atualiza; destinatário só assina (campos da assinatura)
+      allow update: if sameTenant(resource.data) && keepingTenant()
+        && (isAdmin()
+          || (resource.data.recipientEmail == myEmail()
+              && resource.data.status == 'pendente'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['status', 'signedAt', 'signatureDataUrl',
+                             'signerName', 'signerIpOrLocation'])
+              && request.resource.data.status == 'assinado'));
       allow delete: if false;
     }
 
-    match /test/{docId} {
-      allow read, write: if true;
+    // ---------- auditoria (só staff lê; ninguém altera) ----------
+    match /audit_logs/{logId} {
+      allow read: if sameTenant(resource.data) && isStaff();
+      allow create: if creatingInMyTenant()
+        && request.resource.data.performedByEmail == myEmail();
+      allow update, delete: if false;
     }
 
-    // Default deny for any other unspecified collections
+    // Qualquer outra coleção: negado.
+    // (A coleção pública /test foi removida de propósito.)
     match /{document=**} {
       allow read, write: if false;
     }

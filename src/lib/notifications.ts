@@ -138,6 +138,7 @@ export function createNotification(
   const { subject, html } = generateCorporateEmailHtml(type, ticket, recipientName, message);
 
   const notification: HelpdeskNotification = {
+    tenantDomain: (ticket.tenantDomain || recipientEmail.split('@')[1] || '').toLowerCase(),
     id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     ticketId: ticket.id,
     ticketCode: ticket.code,
