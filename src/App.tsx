@@ -4,7 +4,6 @@ import {
   auth,
   buildUserProfile,
   logoutUser,
-  validateCorporateDomain,
   testFirestoreConnection,
   subscribeToCloudTickets,
   saveCloudTicket,
@@ -43,7 +42,6 @@ import {
 } from './types';
 import {
   addStoredComment,
-  getCachedUser,
   getStoredComments,
   getStoredConfig,
   getStoredTickets,
@@ -62,6 +60,7 @@ import {
 import {
   createNotification,
   playNotificationSound,
+  queueAlerts,
 } from './lib/notifications';
 import { realtimeSync } from './lib/realtimeSync';
 import { Sidebar, AppViewMode } from './components/Sidebar';
@@ -84,13 +83,17 @@ import {
   ALLOWED_DOMAINS,
   STATIC_TENANT_BRANDS,
   brandForHostname,
+  loginDomains,
+  validateCorporateDomain,
   canViewTicket,
 } from './lib/tenants';
+
+const allowedLoginDomains = loginDomains();
 
 export default function App() {
   const { theme } = useTheme();
   const [config, setConfig] = useState<CorporateConfig>(() => getStoredConfig());
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => import.meta.env.DEV ? getCachedUser() : null);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [ticketRows, setTickets] = useState<Ticket[]>([]);
   const [ticketError, setTicketError] = useState(false);
@@ -99,6 +102,7 @@ export default function App() {
   const [movements, setMovements] = useState<EquipmentMovement[]>(() => getStoredMovements());
   const [deliveryTerms, setDeliveryTerms] = useState<DeliveryTerm[]>(() => getStoredDeliveryTerms());
   const [gasConfig, setGasConfig] = useState<GoogleAppsScriptSyncConfig>(() => getStoredGasConfig());
+  const [notificationError, setNotificationError] = useState(false);
   const [notifications, setNotifications] = useState<HelpdeskNotification[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
   const [currentComments, setCurrentComments] = useState<TicketComment[]>([]);
@@ -232,16 +236,17 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
         if (firebaseUser && firebaseUser.email) {
-          const isCorp = validateCorporateDomain(firebaseUser.email, [...ALLOWED_DOMAINS]);
+          const isCorp = validateCorporateDomain(firebaseUser.email, allowedLoginDomains);
           if (isCorp) {
             const assignment = await fetchUserRoleAssignment(firebaseUser.email);
-            const profile = buildUserProfile(firebaseUser, [...ALLOWED_DOMAINS], assignment);
+            if (auth.currentUser?.uid !== firebaseUser.uid) return;
+            const profile = buildUserProfile(firebaseUser, allowedLoginDomains, assignment);
             setCurrentUser(profile);
             saveCachedUser(profile);
           } else {
-            await logoutUser();
             setCurrentUser(null);
             saveCachedUser(null);
+            await logoutUser();
           }
         } else if (!import.meta.env.DEV) {
           // Sem sessão Firebase não há usuário (cache só vale p/ demo local).
@@ -267,12 +272,25 @@ export default function App() {
       setTickets(getStoredTickets());
       return;
     }
+    let previousQueue: Set<string> | undefined;
     const unsubscribe = subscribeToCloudTickets(
       currentUser.role,
       currentUser.email,
       currentUser.corporateDomain,
       (cloudTickets) => {
-        // Unconditionally update tickets state with real-time Firestore list
+        const key = 'notifications-cleared:' + currentUser.email;
+        const cleared = localStorage.getItem(key) || '';
+        const queue = queueAlerts(cloudTickets, currentUser)
+          .filter(n => n.createdAt > cleared)
+          .map(n => ({ ...n, read: !!localStorage.getItem(currentUser.email + ':' + n.id) }));
+        const incoming = previousQueue && queue.find(n => !n.read && !previousQueue?.has(n.id));
+        previousQueue = new Set(queue.map(n => n.id));
+        if (incoming) {
+          setActiveToast(incoming);
+          playNotificationSound();
+        }
+        setNotifications(prev => [...queue, ...prev.filter(n => n.type !== 'created')]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
         setTickets(cloudTickets);
         setSelectedTicket(prev => prev ? cloudTickets.find(t => t.id === prev.id) ?? null : null);
 
@@ -293,6 +311,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     setNotifications([]);
+    setNotificationError(false);
     let seen: Set<string> | undefined;
     const key = 'notifications-cleared:' + currentUser.email;
     return subscribeToCloudNotifications(
@@ -305,12 +324,14 @@ export default function App() {
           n.type !== 'created' && n.createdAt > cleared);
         const incoming = seen && inbox.find(n => !n.read && !seen?.has(n.id));
         seen = new Set(inbox.map(n => n.id));
-        setNotifications(inbox);
+        setNotifications(prev => [...inbox, ...prev.filter(n => n.type === 'created')]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
         if (incoming) {
           setActiveToast(incoming);
           playNotificationSound();
         }
-      }
+      },
+      () => setNotificationError(true)
     );
   }, [currentUser?.email, currentUser?.corporateDomain]);
 
@@ -400,9 +421,9 @@ export default function App() {
 
   const handleMockLogin = (role: 'admin' | 'user' | 'agent', email: string, name: string) => {
     const domain = email.split('@')[1] || config.primaryDomain;
-    const isCorp = validateCorporateDomain(email, config.allowedDomains);
+    const isCorp = validateCorporateDomain(email, allowedLoginDomains);
     if (!isCorp) {
-      alert(`O e-mail ${email} não pertence ao domínio corporativo ${config.allowedDomains.join(', ')}.`);
+      alert(`O e-mail ${email} não pertence ao domínio corporativo ${allowedLoginDomains.join(', ')}.`);
       return;
     }
 
@@ -432,16 +453,23 @@ export default function App() {
   };
 
   // Notifications
+  const deliverNotification = (notification: HelpdeskNotification) => {
+    saveCloudNotification(notification).catch(error => {
+      logger.warn('Falha ao enviar notificação', { error: String(error) });
+      alert('Alteração salva, mas não foi possível enviar a notificação.');
+    });
+  };
+
   const handleMarkNotificationAsRead = (id: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
-    markCloudNotificationAsRead(id);
+    if (id.startsWith('queue-')) localStorage.setItem(currentUser?.email + ':' + id, '1');
+    else void markCloudNotificationAsRead(id);
   };
 
   const handleMarkAllNotificationsAsRead = () => {
-    notifications.filter(n => !n.read).forEach(n => markCloudNotificationAsRead(n.id));
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    notifications.filter(n => !n.read).forEach(n => handleMarkNotificationAsRead(n.id));
   };
 
   const handleClearAllNotifications = () => {
@@ -551,7 +579,7 @@ export default function App() {
         `O status do chamado foi alterado para "${status.replace('_', ' ').toUpperCase()}".`,
         config.emailNotificationsEnabled
       );
-      if (notif) void saveCloudNotification(notif);
+      if (notif) deliverNotification(notif);
     }
   };
 
@@ -613,7 +641,7 @@ export default function App() {
           `O técnico ${currentUser.name} assumiu o atendimento do chamado.`,
           config.emailNotificationsEnabled
         );
-        if (notif) void saveCloudNotification(notif);
+        if (notif) deliverNotification(notif);
       }
     } catch (err) {
       logger.error('Erro na atribuição atômica', err);
@@ -719,7 +747,7 @@ export default function App() {
     }
 
     try {
-      await addCloudComment(newComment, refreshed?.commentsCount || 1);
+      await addCloudComment(newComment, refreshed?.commentsCount || 1, selectedTicket);
     } catch (error) {
       logger.warn('Falha ao salvar resposta', { error: String(error) });
       return;
@@ -748,7 +776,7 @@ export default function App() {
         `${currentUser.name} enviou uma nova resposta: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}"`,
         config.emailNotificationsEnabled
       );
-      if (notif) void saveCloudNotification(notif);
+      if (notif) deliverNotification(notif);
     }
   };
 
@@ -1044,12 +1072,13 @@ export default function App() {
     const loginBrand = brandForHostname();
     return (
       <LoginView
-        allowedDomains={[...ALLOWED_DOMAINS]}
+        allowedDomains={allowedLoginDomains}
         companyName={loginBrand.name}
         logoUrl={loginBrand.logoUrl}
         logoUrlLight={loginBrand.logoUrlLight}
         logoUrlDark={loginBrand.logoUrlDark}
         onLoginSuccess={(user) => {
+          if (auth.currentUser?.uid !== user.uid || !validateCorporateDomain(user.email, allowedLoginDomains)) return;
           setCurrentUser(user);
           saveCachedUser(user);
         }}
@@ -1120,11 +1149,12 @@ export default function App() {
           onClearAllNotifications={handleClearAllNotifications}
           onSelectTicketById={handleSelectTicketById}
           onPreviewEmail={(notif) => setPreviewEmailNotif(notif)}
-          allowedDomains={[...ALLOWED_DOMAINS]}
+          allowedDomains={allowedLoginDomains}
         />
 
         {/* Dynamic Page Container: Responsive and full width for modern Kanban */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 w-full max-w-[1700px] mx-auto">
+          {notificationError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar as notificações. Atualize a página para tentar novamente.</p>}
           {ticketError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar os chamados. Atualize a página para tentar novamente.</p>}
           {viewMode === 'list' && (
             <TicketList

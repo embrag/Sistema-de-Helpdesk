@@ -38,7 +38,7 @@ import {
   DeliveryTerm,
 } from '../types';
 import { logger } from './monitoring';
-import { ALLOWED_DOMAINS } from './tenants';
+import { loginDomains, validateCorporateDomain } from './tenants';
 
 // Initialize Firebase App instance safely
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -118,6 +118,7 @@ googleProvider.addScope('https://www.googleapis.com/auth/userinfo.email');
 googleProvider.addScope('https://www.googleapis.com/auth/userinfo.profile');
 googleProvider.setCustomParameters({
   prompt: 'select_account',
+  ...(loginDomains().length === 1 ? { hd: loginDomains()[0] } : {}),
 });
 
 export class UnauthorizedCorporateDomainError extends Error {
@@ -132,14 +133,6 @@ export class UnauthorizedCorporateDomainError extends Error {
     this.domain = domain;
     this.allowedDomains = allowedDomains;
   }
-}
-
-export function validateCorporateDomain(email: string | null | undefined, allowedDomains: string[]): boolean {
-  if (!email) return false;
-  const parts = email.toLowerCase().trim().split('@');
-  if (parts.length !== 2) return false;
-  const domain = parts[1];
-  return allowedDomains.some((d) => d.toLowerCase().trim() === domain);
 }
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'admin@embrag.com.br';
@@ -213,7 +206,7 @@ export function buildUserProfile(
 }
 
 export async function signInWithGoogleCorporate(
-  allowedDomains: string[] = [...ALLOWED_DOMAINS]
+  allowedDomains: string[] = loginDomains()
 ): Promise<UserProfile> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
@@ -397,12 +390,12 @@ export function subscribeToCloudComments(
   const constraints = userRole === 'user' ? [where('isInternalNote', '==', false)] : [];
   const q = query(
     collection(db, 'tickets', ticketId, 'comments'),
-    ...constraints,
-    orderBy('createdAt', 'asc')
+    ...constraints
   );
   return onSnapshot(
     q,
-    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as TicketComment)),
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as TicketComment)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))),
     (err) => {
       console.warn('Erro ao escutar comentários do Cloud Firestore:', err);
     }
@@ -438,7 +431,11 @@ export async function addCloudComment(
       }
     }
 
-    await updateDoc(doc(db, 'tickets', comment.ticketId), updatePayload);
+    // Um comentário já persistido deve avisar o destinatário mesmo se o
+    // solicitante não puder atualizar o contador no estado atual do chamado.
+    await updateDoc(doc(db, 'tickets', comment.ticketId), updatePayload).catch(error =>
+      logger.warn('Comentário salvo sem atualizar o contador', { error: String(error) })
+    );
   } catch (error) {
     handleFirestoreError(
       error,
@@ -452,32 +449,31 @@ export async function addCloudComment(
  * Save notification to Cloud Firestore
  */
 export async function saveCloudNotification(notification: HelpdeskNotification): Promise<void> {
-  try {
-    await setDoc(
-      doc(db, 'notifications', notification.id),
-      withTenant(notification, notification.recipientEmail?.split('@')[1])
-    );
-  } catch (error) {
-    console.warn('Aviso ao sincronizar notificação na nuvem:', error);
-  }
+  await setDoc(
+    doc(db, 'notifications', notification.id),
+    withTenant(notification, notification.recipientEmail?.split('@')[1])
+  );
 }
 
 /** Notificações do próprio usuário, filtradas no servidor. */
 export function subscribeToCloudNotifications(
   userEmail: string,
   tenantDomain: string,
-  onUpdate: (notifications: HelpdeskNotification[]) => void
+  onUpdate: (notifications: HelpdeskNotification[]) => void,
+  onError: () => void
 ) {
   const q = query(
     collection(db, 'notifications'),
     where('tenantDomain', '==', tenantDomain.toLowerCase()),
-    where('recipientEmail', '==', userEmail.toLowerCase().trim()),
-    orderBy('createdAt', 'desc')
+    where('recipientEmail', '==', userEmail.toLowerCase().trim())
   );
   return onSnapshot(
     q,
     (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as HelpdeskNotification)),
-    (err) => console.warn('Aviso ao escutar notificações:', err)
+    (err) => {
+      logger.warn('Falha ao receber notificações', { error: String(err) });
+      onError();
+    }
   );
 }
 

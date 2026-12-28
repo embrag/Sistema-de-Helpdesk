@@ -89,7 +89,7 @@ export const ToastAlert: React.FC<ToastAlertProps> = ({
                 theme === 'dark' ? 'border-slate-800' : 'border-slate-100'
               }`}
             >
-              <button
+              {notification.emailHtmlPreview && <button
                 type="button"
                 onClick={() => {
                   onPreviewEmail(notification);
@@ -98,8 +98,8 @@ export const ToastAlert: React.FC<ToastAlertProps> = ({
                 className="text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 text-[11px]"
               >
                 <Mail className="w-3.5 h-3.5" />
-                <span>E-mail Corporativo</span>
-              </button>
+                <span>Prévia do e-mail</span>
+              </button>}
 
               <button
                 type="button"

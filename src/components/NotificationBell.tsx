@@ -279,7 +279,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
           >
             <span className="text-[10px] flex items-center justify-center gap-1">
               <Mail className="w-3 h-3 text-emerald-500" />
-              Notificações e-mail automáticas ativas no domínio corporativo
+              Atualizações dos seus chamados
             </span>
           </div>
         </div>

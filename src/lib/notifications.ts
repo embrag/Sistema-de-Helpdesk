@@ -168,3 +168,27 @@ export function createNotification(
 
   return notification;
 }
+
+// A fila já é filtrada pelo Firestore. Não é necessário expor a lista de
+// técnicos aos colaboradores para avisar a equipe de um chamado novo.
+export function queueAlerts(tickets: Ticket[], user: UserProfile): HelpdeskNotification[] {
+  if (user.role !== 'admin' && user.role !== 'agent') return [];
+  return tickets.filter(t => t.tenantDomain === user.corporateDomain &&
+    t.status === 'novo' && !t.assignedToEmail && !t.assignedToUid &&
+    t.requesterEmail.toLowerCase() !== user.email.toLowerCase()
+  ).map(t => ({
+    id: 'queue-' + t.id,
+    type: 'created',
+    tenantDomain: t.tenantDomain,
+    actorEmail: t.requesterEmail,
+    recipientEmail: user.email,
+    recipientName: user.name,
+    ticketId: t.id,
+    ticketCode: t.code,
+    title: 'Novo chamado ' + t.code,
+    message: t.requesterName + ' • ' + t.title,
+    createdAt: t.createdAt,
+    read: false,
+    emailSent: false,
+  }));
+}
