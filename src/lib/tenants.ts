@@ -23,7 +23,7 @@ export const STATIC_TENANT_BRANDS: Record<string, TenantBrand> = {
   },
   'asbras.org.br': {
     name: 'ASBRAS',
-    logoUrl: '/assets/asbras-logo.png',
+    logoUrl: '/assets/asbras-horizontal.png',
   },
 };
 

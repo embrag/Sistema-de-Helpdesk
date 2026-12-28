@@ -27,17 +27,7 @@ export const EmbragLogo: React.FC<EmbragLogoProps> = ({
     ? logoUrlLight || logoUrl || logoUrlDark
     : logoUrlDark || logoUrl || logoUrlLight;
 
-  const asbrasSizes = {
-    login: 'h-36 sm:h-40 p-2',
-    sidebar: 'h-20 p-1',
-    compact: 'h-10 p-0.5',
-    icon: 'h-8 p-0.5',
-  };
-
-  // Dimension mapping adhering to guidelines:
-  // Login: 240px - 260px width
-  // Sidebar expanded: 180px - 200px width
-  // Compact / icon: responsive for collapsed sidebar and mobile
+  const horizontal = resolvedLogoUrl === '/assets/asbras-horizontal.png';
   const sizeClasses: Record<LogoSize, string> = {
     login: 'w-[240px] sm:w-[270px] h-auto object-contain',
     sidebar: 'w-[185px] sm:w-[200px] h-auto object-contain',
@@ -47,12 +37,25 @@ export const EmbragLogo: React.FC<EmbragLogoProps> = ({
 
   return (
     <div className={`inline-flex flex-col items-start ${className}`}>
-      {resolvedLogoUrl ? <img
-        src={resolvedLogoUrl}
-        alt={companyName}
-        className={`${resolvedLogoUrl === '/assets/asbras-logo.png' ? asbrasSizes[size] + ' w-auto object-contain rounded-lg bg-white self-center' : sizeClasses[size]} transition-all duration-150 select-none`}
-        loading="eager"
-      /> : (
+      {resolvedLogoUrl ? (
+        <span className="relative block max-w-full">
+          <img
+            src={resolvedLogoUrl}
+            alt={companyName}
+            className={`${horizontal && size === 'icon' ? 'w-8 h-auto' : sizeClasses[size]} block select-none`}
+            loading="eager"
+          />
+          {horizontal && theme === 'dark' && (
+            // The gap between symbol and lettering is at 35% of the artwork.
+            <img
+              src={resolvedLogoUrl}
+              alt=""
+              className="absolute inset-0 h-full w-full object-contain brightness-0 invert pointer-events-none"
+              style={{ clipPath: 'inset(0 0 0 35%)' }}
+            />
+          )}
+        </span>
+      ) : (
         <span className={size === 'login' ? 'text-3xl font-bold' : 'text-lg font-bold'}>
           {size === 'icon' ? companyName[0] : companyName}
         </span>

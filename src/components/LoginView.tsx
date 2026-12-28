@@ -12,6 +12,7 @@ import {
 import { signInWithGoogleCorporate, UnauthorizedCorporateDomainError } from '../lib/firebase';
 import { UserProfile } from '../types';
 import { EmbragLogo } from './EmbragLogo';
+import { HelpdeskLogo } from './HelpdeskLogo';
 import { useTheme } from '../context/ThemeContext';
 
 interface LoginViewProps {
@@ -36,6 +37,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const { theme, toggleTheme } = useTheme();
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const hasCompanyLogo = Boolean(logoUrl || logoUrlLight || logoUrlDark);
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -76,7 +79,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
           <Building2 className="w-4 h-4 text-emerald-500" />
-          <span>{companyName}</span>
+          <span>Acesso corporativo</span>
         </div>
 
         <button
@@ -112,33 +115,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
               : 'bg-white border-slate-200 shadow-slate-200/50'
           }`}
         >
-          {/* Enlarged Centered Logo (no dark blue box) */}
           <div className="flex flex-col items-center text-center">
-            <EmbragLogo
-              theme={theme}
-              size="login"
-              className="items-center justify-center mb-6"
-              companyName={companyName}
-              logoUrl={logoUrl}
-              logoUrlLight={logoUrlLight}
-              logoUrlDark={logoUrlDark}
-            />
-
-            {/* Product Name: Helpdesk */}
-            <h1
-              className={`text-2xl sm:text-3xl font-extrabold tracking-tight ${
-                theme === 'dark' ? 'text-white' : 'text-slate-900'
-              }`}
-            >
-              Helpdesk
+            <h1 className="flex max-w-full justify-center">
+              {hasCompanyLogo ? (
+                <>
+                  <EmbragLogo
+                    theme={theme}
+                    size="login"
+                    companyName={companyName}
+                    logoUrl={logoUrl}
+                    logoUrlLight={logoUrlLight}
+                    logoUrlDark={logoUrlDark}
+                  />
+                  <span className="sr-only">Helpdesk</span>
+                </>
+              ) : (
+                <HelpdeskLogo theme={theme} />
+              )}
             </h1>
 
             <p
-              className={`mt-2 text-xs sm:text-sm leading-relaxed max-w-xs ${
+              className={`mt-4 text-sm leading-relaxed max-w-xs text-balance ${
                 theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
               }`}
             >
-              Central corporativa para abertura e atendimento de solicitações de suporte.
+              Abra e acompanhe seus chamados de TI.
             </p>
           </div>
 
@@ -262,7 +263,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       {/* Footer */}
       <footer className="w-full py-4 text-center text-xs text-slate-500">
-        {companyName} • Governança & Tecnologia da Informação
+        Governança & Tecnologia da Informação
       </footer>
     </div>
   );
