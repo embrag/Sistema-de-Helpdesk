@@ -12,14 +12,26 @@ rules_version = '2';
 //   para nunca ficar sem acesso. Troque/remova quando houver outro admin.
 // ============================================================
 
+// tenantDomain é uma string imutável nas coleções por empresa.
+// tickets/{id}: requesterUid e requesterEmail imutáveis. comments herdam o acesso do chamado.
+// notifications/{id}: ticketId, actorEmail, recipientEmail, type e read (único campo editável).
+// inventory, inventory_movements, delivery_terms e audit_logs seguem os modelos de src/types.ts.
+// Apenas o destinatário ou a equipe lê o termo. Movimentações e auditoria são imutáveis.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     // ---------- helpers ----------
     function signedIn() {
       return request.auth != null
-        && request.auth.token.email != null
-        && request.auth.token.email_verified == true;
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && myEmail().matches('[^@/ ]+@[^@/ ]+')
+        && myDomain() in ['embrag.com.br', 'asbras.org.br'];
+    }
+
+    function localEmail(email) {
+      return email is string && email.matches('[^@/ ]+@[^@/ ]+')
+        && email.split('@')[1] == myDomain();
     }
 
     function myEmail() {
@@ -42,9 +54,6 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/roles/$(myEmail()));
     }
 
-    function myRole() {
-      return hasRoleDoc() ? roleDoc().role : 'user';
-    }
 
     function isAdmin() {
       return isBootstrapAdmin()
@@ -64,7 +73,7 @@ service cloud.firestore {
     function sameTenant(data) {
       return signedIn()
         && data.tenantDomain is string
-        && data.tenantDomain.lower() == myDomain();
+        && data.tenantDomain == myDomain();
     }
 
     function creatingInMyTenant() {
@@ -77,14 +86,18 @@ service cloud.firestore {
 
     // ---------- papéis ----------
     match /roles/{email} {
-      // Cada um lê o próprio papel; admin lê os da empresa dele
-      allow read: if signedIn() && (myEmail() == email
-        || (isAdmin() && resource.data.tenantDomain == myDomain()));
-      // Só admin da empresa cria/altera papéis dela
-      allow create, update: if isAdmin()
-        && request.resource.data.tenantDomain == myDomain()
-        && request.resource.data.email == email;
-      allow delete: if isAdmin() && resource.data.tenantDomain == myDomain();
+      function validRole() {
+        let d = request.resource.data;
+        return localEmail(email) && d.email == email && creatingInMyTenant()
+          && d.role in ['user', 'agent', 'admin'] && d.assignedByEmail == myEmail();
+      }
+      allow get: if signedIn() && localEmail(email)
+        && ((email == myEmail() && (!exists(/databases/$(database)/documents/roles/$(email))
+          || sameTenant(resource.data))) || (isAdmin() && sameTenant(resource.data)));
+      allow list: if isAdmin() && sameTenant(resource.data);
+      allow create: if isAdmin() && validRole();
+      allow update: if isAdmin() && sameTenant(resource.data) && validRole();
+      allow delete: if isAdmin() && sameTenant(resource.data) && localEmail(email);
     }
 
     // ---------- configuração/branding por empresa ----------
@@ -92,16 +105,18 @@ service cloud.firestore {
       // Usuários da empresa leem a própria configuração (logo, SLA etc.)
       allow read: if signedIn() && domain == myDomain();
       // Só admin da empresa altera
-      allow create, update: if isAdmin() && domain == myDomain();
+      function validConfig() {
+        let d = request.resource.data;
+        return d.name is string && d.name.size() > 0
+          && d.get('emailNotificationsEnabled', true) is bool && d.get('slaHours', {}) is map;
+      }
+      allow create, update: if isAdmin() && domain == myDomain() && validConfig();
       allow delete: if false;
     }
 
-    // Config antiga (transição): leitura só de staff, escrita só admin.
-    // Depois de migrar para /tenants + /roles, apague esta coleção.
+    // A configuração ativa fica em /tenants. Preservar os dados legados sem acesso do cliente.
     match /config/{configId} {
-      allow read: if isStaff();
-      allow create, update: if isAdmin();
-      allow delete: if false;
+      allow read, write: if false;
     }
 
     // ---------- chamados ----------
@@ -111,10 +126,13 @@ service cloud.firestore {
         && (isStaff() || resource.data.requesterEmail == myEmail());
 
       allow create: if creatingInMyTenant()
-        && request.resource.data.requesterEmail == myEmail();
+        && request.resource.data.requesterEmail == myEmail()
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.id == ticketId;
 
       // Staff atualiza qualquer campo; solicitante só campos seguros
       allow update: if sameTenant(resource.data) && keepingTenant()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requesterUid','requesterEmail','id'])
         && (isStaff()
           || (resource.data.requesterEmail == myEmail()
               && request.resource.data.diff(resource.data).affectedKeys()
@@ -138,6 +156,8 @@ service cloud.firestore {
 
         allow create: if canSeeTicket()
           && creatingInMyTenant()
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.ticketId == ticketId
           && request.resource.data.authorEmail == myEmail()
           && (request.resource.data.isInternalNote == false || isStaff());
 
@@ -149,12 +169,23 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow read: if sameTenant(resource.data)
         && resource.data.recipientEmail == myEmail();
-      allow create: if creatingInMyTenant();
+      function validNotification() {
+        let n = request.resource.data;
+        let ticket = get(/databases/$(database)/documents/tickets/$(n.ticketId)).data;
+        return n.id == notificationId && n.read == false && localEmail(n.recipientEmail)
+          && n.actorEmail != n.recipientEmail && sameTenant(ticket)
+          && ((n.type == 'created' && isStaff() && n.recipientEmail == myEmail()
+                && n.actorEmail == ticket.requesterEmail && ticket.status == 'novo')
+            || (n.actorEmail == myEmail() && n.type in ['new_comment','assigned','status_updated']
+                && ((isStaff() && n.recipientEmail == ticket.requesterEmail)
+                  || (ticket.requesterEmail == myEmail() && n.recipientEmail == ticket.assignedToEmail))));
+      }
+      allow create: if creatingInMyTenant() && validNotification();
       // Destinatário só marca como lida
       allow update: if sameTenant(resource.data)
         && resource.data.recipientEmail == myEmail()
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['read']);
+             .hasOnly(['read']) && request.resource.data.read == true;
       allow delete: if false;
     }
 
