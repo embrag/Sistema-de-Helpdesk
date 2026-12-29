@@ -1,6 +1,6 @@
 import { GoogleAuthProvider, reauthenticateWithPopup } from 'firebase/auth';
 import { collection, doc, getDocsFromServer, query, runTransaction, where } from 'firebase/firestore';
-import { auth, db, recordAuditLog } from './firebase';
+import { auth, db, firestoreAppCheckHeaders, recordAuditLog } from './firebase';
 import type { DeliveryTerm, Equipment, UserProfile } from '../types';
 import { domain, type Row } from './sheetRecords';
 import { planSync } from './sheetPlan';
@@ -100,10 +100,12 @@ export async function synchronize(user: UserProfile, token: string, link:string)
         update:{name:root + '/' + c.collection + '/' + c.value.id, fields:fields(c.value)},
         currentDocument:{exists:false}
       }));
-      const jwt = await auth.currentUser!.getIdToken();
+      const [jwt, appCheckHeaders] = await Promise.all([
+        auth.currentUser!.getIdToken(), firestoreAppCheckHeaders()
+      ]);
       check(user);
       const result = await fetch('https://firestore.googleapis.com/v1/' + root + ':commit',{
-        method:'POST',headers:{Authorization:'Bearer ' + jwt,'Content-Type':'application/json'},
+        method:'POST',headers:{...appCheckHeaders,Authorization:'Bearer ' + jwt,'Content-Type':'application/json'},
         body:JSON.stringify({writes}),signal:AbortSignal.timeout(30000)
       });
       if (!result.ok) throw Error('Falha ao criar registros (' + result.status + '). Confira as permissões e sincronize novamente.');

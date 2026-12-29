@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getToken, initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -42,6 +43,36 @@ import { loginDomains, validateCorporateDomain } from './tenants';
 
 // Initialize Firebase App instance safely
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+// A chave de site é pública e restrita às duas origens no reCAPTCHA Enterprise.
+const productionOrigins = ['https://helpdesk.embrag.com.br', 'https://helpdesk.asbras.org.br'];
+function startAppCheck() {
+  if (!import.meta.env.PROD || typeof window === 'undefined' ||
+      !productionOrigins.includes(window.location.origin)) return null;
+  try {
+    return initializeAppCheck(app, {
+      provider: new ReCaptchaEnterpriseProvider('6Le4OVMuAAAAAEqxLeoZdbXS3Kuy1d6DgPAuXwT8'),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch {
+    logger.warn('Não foi possível iniciar o App Check.');
+    return null;
+  }
+}
+
+const appCheck = startAppCheck();
+
+// O SDK cuida das chamadas normais. O commit REST da planilha exige cabeçalho explícito.
+export async function firestoreAppCheckHeaders(): Promise<Record<string, string>> {
+  if (!appCheck) return {};
+  try {
+    const { token } = await getToken(appCheck);
+    return { 'X-Firebase-AppCheck': token };
+  } catch {
+    logger.warn('App Check sem token para sincronização em modo de monitoramento.');
+    return {};
+  }
+}
+
 export const auth = getAuth(app);
 // Critical: must pass firestoreDatabaseId
 export const db = initializeFirestore(app, { ignoreUndefinedProperties: true }, (firebaseConfig as any).firestoreDatabaseId);
