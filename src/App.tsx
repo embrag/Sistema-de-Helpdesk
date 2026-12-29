@@ -1,3 +1,4 @@
+import { useSheetSync } from './lib/useSheetSync';
 import React, { useState, useEffect } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -48,11 +49,8 @@ import {
   saveCachedUser,
   saveStoredConfig,
   saveStoredTickets,
-  getStoredEquipment,
   saveStoredEquipment,
-  getStoredMovements,
   saveStoredMovements,
-  getStoredDeliveryTerms,
   saveStoredDeliveryTerms,
   getStoredGasConfig,
   saveStoredGasConfig,
@@ -99,9 +97,10 @@ export default function App() {
   const [ticketRows, setTickets] = useState<Ticket[]>([]);
   const [ticketError, setTicketError] = useState(false);
   const tickets = ticketRows.filter(t => canViewTicket(currentUser, t));
-  const [equipments, setEquipments] = useState<Equipment[]>(() => getStoredEquipment());
-  const [movements, setMovements] = useState<EquipmentMovement[]>(() => getStoredMovements());
-  const [deliveryTerms, setDeliveryTerms] = useState<DeliveryTerm[]>(() => getStoredDeliveryTerms());
+  const [equipments, setEquipments] = useState<Equipment[]>([]);
+  const [movements, setMovements] = useState<EquipmentMovement[]>([]);
+  const [deliveryTerms, setDeliveryTerms] = useState<DeliveryTerm[]>([]);
+  const sheetSync = useSheetSync(currentUser);
   const [gasConfig, setGasConfig] = useState<GoogleAppsScriptSyncConfig>(() => getStoredGasConfig());
   const [receipt, setReceipt] = useState('');
   useEffect(() => {
@@ -179,6 +178,9 @@ export default function App() {
 
   useEffect(() => {
     setTickets([]);
+    setEquipments([]);
+    setMovements([]);
+    setDeliveryTerms([]);
     setReceipt('');
     setNotifications([]);
     setSelectedTicket(null);
@@ -849,6 +851,7 @@ export default function App() {
   // Inventory Handlers (Restricted to Admin)
   const handleSaveEquipment = async (equipment: Equipment, isNew: boolean) => {
     const tenantEquipment = {
+      ...equipments.find(e => e.id === equipment.id),
       ...equipment,
       tenantDomain: currentUser?.corporateDomain || equipment.tenantDomain,
     };
@@ -952,7 +955,10 @@ export default function App() {
   };
 
   const handleSaveDeliveryTerm = async (term: DeliveryTerm) => {
+    const previous = deliveryTerms.find(t => t.id === term.id);
+    if (previous?.sourcePdfId) throw Error('O documento original está protegido.');
     term = {
+      ...previous,
       ...term,
       tenantDomain: currentUser?.corporateDomain || term.tenantDomain,
     };
@@ -966,11 +972,12 @@ export default function App() {
       updated = [term, ...existing];
     }
 
+    await saveCloudDeliveryTerm(term);
     setDeliveryTerms(updated);
     saveStoredDeliveryTerms(updated);
 
     realtimeSync.broadcast({ type: 'DELIVERY_TERM_SAVED', term });
-    saveCloudDeliveryTerm(term).catch((e) => logger.warn('Sync cloud delivery term', e));
+
 
     if (currentUser) {
       recordAuditLog({
@@ -1175,6 +1182,7 @@ export default function App() {
 
         {/* Dynamic Page Container: Responsive and full width for modern Kanban */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 w-full max-w-[1700px] mx-auto">
+          {sheetSync.error && <p role="alert" className="p-3 text-rose-500">Sincronização pausada. {sheetSync.error}</p>}
           {notificationError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar as notificações. Atualize a página para tentar novamente.</p>}
           {ticketError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar os chamados. Atualize a página para tentar novamente.</p>}
           {viewMode === 'list' && (
@@ -1205,6 +1213,7 @@ export default function App() {
                 equipments={equipments}
                 movements={movements}
                 deliveryTerms={deliveryTerms}
+                sheetSync={sheetSync}
                 gasConfig={gasConfig}
                 currentUser={currentUser}
                 onSaveEquipment={handleSaveEquipment}

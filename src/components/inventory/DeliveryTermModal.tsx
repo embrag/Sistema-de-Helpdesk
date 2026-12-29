@@ -222,7 +222,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
         createdByUid: term?.createdByUid || currentUser.uid,
         createdByName: term?.createdByName || currentUser.name,
         createdByEmail: term?.createdByEmail || currentUser.email,
-        externalScriptUrl: `${appsScriptBaseUrl}#estoque`,
+        externalScriptUrl: currentUser.corporateDomain === 'embrag.com.br' ? appsScriptBaseUrl + '#estoque' : undefined,
       };
 
       await onSaveTerm(updatedTerm);
@@ -264,7 +264,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Integrado ao inventário e ao Google Apps Script corporativo da Embrag
+                Termo de responsabilidade pelo equipamento
               </p>
             </div>
           </div>
@@ -286,7 +286,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
             >
               {isCopied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
             </button>
-            <a
+            {currentUser.corporateDomain === 'embrag.com.br' && <a
               href={`${appsScriptBaseUrl}#estoque`}
               target="_blank"
               rel="noopener noreferrer"
@@ -294,7 +294,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
               title="Abrir no Google Apps Script Embrag"
             >
               <ExternalLink className="w-4 h-4" />
-            </a>
+            </a>}
             <button
               type="button"
               onClick={onClose}

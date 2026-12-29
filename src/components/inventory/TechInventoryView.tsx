@@ -1,3 +1,4 @@
+import type { SheetSyncState } from '../../lib/useSheetSync';
 import React, { useState, useMemo } from 'react';
 import {
   Boxes,
@@ -54,6 +55,7 @@ interface TechInventoryViewProps {
   equipments: Equipment[];
   movements: EquipmentMovement[];
   deliveryTerms?: DeliveryTerm[];
+  sheetSync: SheetSyncState;
   gasConfig?: GoogleAppsScriptSyncConfig;
   currentUser: UserProfile;
   onSaveEquipment: (equipment: Equipment, isNew: boolean) => Promise<void>;
@@ -68,6 +70,7 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
   equipments,
   movements,
   deliveryTerms = [],
+  sheetSync,
   gasConfig,
   currentUser,
   onSaveEquipment,
@@ -101,6 +104,7 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
   const [selectedEquipmentForMovement, setSelectedEquipmentForMovement] = useState<Equipment | null>(null);
 
   // Delivery Terms & Google Apps Script Modal states
+  const [showTerms, setShowTerms] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isTermModalOpen, setIsTermModalOpen] = useState(false);
   const [selectedTermForModal, setSelectedTermForModal] = useState<DeliveryTerm | null>(null);
@@ -501,27 +505,23 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
                 ? 'bg-slate-950 border-slate-700 text-emerald-400 hover:bg-slate-800'
                 : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 shadow-xs'
             }`}
-            title="Sincronização e integração com Google Apps Script / Planilha Embrag"
+            title="Sincronizar estoque e termos"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
-            <span className="hidden sm:inline">Google Apps Script</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="hidden sm:inline">{sheetSync.connected ? 'Sincronização ativa' : 'Google Apps Script'}</span>
+
           </button>
 
           {/* Delivery Terms */}
           <button
             type="button"
-            onClick={() => {
-              setSelectedTermForModal(null);
-              setSelectedEquipmentForTermModal(null);
-              setIsTermModalOpen(true);
-            }}
+            onClick={() => setShowTerms(v => !v)}
             className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
               isDark
                 ? 'bg-slate-950 border-slate-700 text-indigo-400 hover:bg-slate-800'
                 : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 shadow-xs'
             }`}
-            title="Termos de Entrega & Assinaturas Digitais da Embrag"
+            title="Termos de entrega e assinaturas"
           >
             <FileText className="w-3.5 h-3.5 text-indigo-500" />
             <span className="hidden sm:inline">Termos ({deliveryTerms.length})</span>
@@ -556,6 +556,34 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
           </button>
         </div>
       </div>
+
+      {showTerms && (
+        <section className="my-4 space-y-3 rounded-xl border border-slate-500/30 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold">Termos de entrega</h2>
+            <button className="text-sm font-semibold text-emerald-500" onClick={() => setShowTerms(false)}>Fechar</button>
+          </div>
+          <p className="text-xs">Para criar um termo, abra o equipamento e selecione Termos.</p>
+          {deliveryTerms.map(term => (
+            <div key={term.id} className="flex flex-wrap justify-between gap-2 border-t border-slate-500/20 pt-3 text-sm">
+              <div>
+                <strong>{term.protocol}</strong> · {term.recipientName} · {term.status}
+                <p className="text-xs">{term.equipmentName}</p>
+              </div>
+              {term.sourcePdfId ? (
+                <a className="font-semibold text-emerald-500" target="_blank" rel="noreferrer"
+                  href={'https://drive.google.com/file/d/' + encodeURIComponent(term.sourcePdfId) + '/view'}>PDF original ↗</a>
+              ) : (
+                <button className="font-semibold text-emerald-500" onClick={() => {
+                  setSelectedTermForModal(term);
+                  setSelectedEquipmentForTermModal(equipments.find(e => e.id === term.equipmentId) || null);
+                  setIsTermModalOpen(true);
+                }}>Abrir termo</button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* Main Content: Cards Board View OR Detailed Table */}
       {viewMode === 'cards' ? (
@@ -858,13 +886,17 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
             (m) => m.equipmentId === selectedEquipmentForDetails.id
           )}
           deliveryTerms={deliveryTerms.filter(
-            (t) => t.equipmentId === selectedEquipmentForDetails.id
+            (t) => t.equipmentId === selectedEquipmentForDetails.id || t.equipmentIds?.includes(selectedEquipmentForDetails.id)
           )}
           currentUser={currentUser}
           onClose={() => setSelectedEquipmentForDetails(null)}
           onOpenMovementModal={(eq) => setSelectedEquipmentForMovement(eq)}
           onUpdateEquipmentPhotos={onUpdateEquipmentPhotos}
           onOpenDeliveryTermModal={(term, eq) => {
+            if (term?.sourcePdfId) {
+              window.open('https://drive.google.com/file/d/' + encodeURIComponent(term.sourcePdfId) + '/view', '_blank', 'noopener,noreferrer');
+              return;
+            }
             setSelectedTermForModal(term);
             setSelectedEquipmentForTermModal(eq);
             setIsTermModalOpen(true);
@@ -878,10 +910,10 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
           isOpen={isTermModalOpen}
           onClose={() => setIsTermModalOpen(false)}
           term={selectedTermForModal}
-          equipment={selectedEquipmentForTermModal || equipments[0]}
+          equipment={selectedEquipmentForTermModal}
           currentUser={currentUser}
           onSaveTerm={(term) => {
-            if (onSaveDeliveryTerm) onSaveDeliveryTerm(term);
+            if (onSaveDeliveryTerm) return onSaveDeliveryTerm(term);
           }}
         />
       )}
@@ -891,6 +923,7 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
         <AppsScriptSyncModal
           isOpen={isSyncModalOpen}
           onClose={() => setIsSyncModalOpen(false)}
+          sheetSync={sheetSync}
           config={gasConfig}
           onSaveConfig={(cfg) => {
             if (onSaveGasConfig) onSaveGasConfig(cfg);

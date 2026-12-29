@@ -557,12 +557,11 @@ export function subscribeToEquipment(
 ) {
   const q = query(
     collection(db, 'inventory'),
-    where('tenantDomain', '==', tenantDomain.toLowerCase()),
-    orderBy('updatedAt', 'desc')
+    where('tenantDomain', '==', tenantDomain.toLowerCase())
   );
   return onSnapshot(
     q,
-    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as Equipment)),
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as Equipment).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))),
     (err) => {
       console.warn('Fallback no listener de equipamentos do Firestore:', err);
       if (onError) onError(err);
@@ -639,10 +638,10 @@ export function subscribeToDeliveryTerms(
   if (userRole === 'user') {
     constraints.push(where('recipientEmail', '==', userEmail.toLowerCase().trim()));
   }
-  const q = query(collection(db, 'delivery_terms'), ...constraints, orderBy('createdAt', 'desc'));
+  const q = query(collection(db, 'delivery_terms'), ...constraints);
   return onSnapshot(
     q,
-    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as DeliveryTerm)),
+    (snapshot) => onUpdate(snapshot.docs.map((d) => d.data() as DeliveryTerm).sort((a,b) => b.createdAt.localeCompare(a.createdAt))),
     (err) => {
       console.warn('Fallback no listener de termos de entrega:', err);
       if (onError) onError(err);

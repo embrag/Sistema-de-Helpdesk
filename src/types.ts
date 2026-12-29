@@ -234,6 +234,9 @@ export interface EquipmentAssignment {
 }
 
 export interface Equipment {
+  sheetId?: string;
+  sheetRevision?: number;
+  syncedFields?: string;
   id: string; // Document ID
   tenantDomain?: string;
   internalCode: string; // Código interno único (ex: EQP-101, NB-004)
@@ -295,6 +298,9 @@ export interface EquipmentMovement {
 }
 
 export interface DeliveryTerm {
+  equipmentIds?: string[];
+  sourcePdfId?: string;
+  syncedFields?: string;
   id: string; // Ex: term-1718293
   tenantDomain?: string;
   protocol: string; // Ex: EMB-TRM-2026-0042

@@ -1,8 +1,8 @@
+import type { SheetSyncState } from '../../lib/useSheetSync';
 import React, { useState } from 'react';
 import {
   RefreshCw,
   X,
-  ExternalLink,
   CheckCircle2,
   AlertCircle,
   Copy,
@@ -10,15 +10,14 @@ import {
   FileSpreadsheet,
   Download,
   Upload,
-  Code2,
   ArrowRightLeft,
-  Sparkles,
 } from 'lucide-react';
 import { Equipment, GoogleAppsScriptSyncConfig, UserProfile } from '../../types';
 
 interface AppsScriptSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
+  sheetSync: SheetSyncState;
   config: GoogleAppsScriptSyncConfig;
   onSaveConfig: (config: GoogleAppsScriptSyncConfig) => void;
   equipments: Equipment[];
@@ -30,105 +29,18 @@ export const AppsScriptSyncModal: React.FC<AppsScriptSyncModalProps> = ({
   isOpen,
   onClose,
   config,
-  onSaveConfig,
+  sheetSync,
   equipments,
   onImportEquipments,
 }) => {
   if (!isOpen) return null;
 
-  const [activeTab, setActiveTab] = useState<'sync' | 'import_export' | 'gas_code'>('sync');
-  const [scriptUrl, setScriptUrl] = useState(config.scriptUrl);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'sync' | 'import_export'>('sync');
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [importText, setImportText] = useState('');
   const [importCount, setImportCount] = useState<number | null>(null);
   const [isImporting, setIsImporting] = useState(false);
-
-  // Recommended Google Apps Script API endpoint code for the Embrag spreadsheet
-  const GAS_CODE_SNIPPET = `/**
- * Código para colar no editor de scripts do Google Sheets da Embrag:
- * Extensões > Apps Script (adicionar ao final do arquivo de código)
- */
-function doGet(e) {
-  try {
-    const action = e && e.parameter ? e.parameter.action : 'stockList';
-    
-    if (action === 'stockList' || action === 'listarEstoque') {
-      // Retorna todos os equipamentos em formato JSON para o Helpdesk
-      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Estoque') 
-                 || SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-      const data = sheet.getDataRange().getValues();
-      const headers = data[0].map(h => String(h).trim().toLowerCase());
-      
-      const rows = [];
-      for (let i = 1; i < data.length; i++) {
-        const row = data[i];
-        if (!row[0] && !row[1]) continue;
-        const item = {};
-        headers.forEach((h, idx) => {
-          item[h] = row[idx];
-        });
-        rows.push(item);
-      }
-      
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, rows: rows, total: rows.length }))
-        .setMimeType(ContentService.MimeType.JSON);
-    }
-    
-    return ContentService.createTextOutput(JSON.stringify({ ok: true, status: 'online', service: 'Embrag Helpdesk API' }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}
-
-function doPost(e) {
-  try {
-    const contents = JSON.parse(e.postData.contents);
-    // Processa atualização enviada do Helpdesk para a planilha
-    return ContentService.createTextOutput(JSON.stringify({ ok: true, message: 'Dados sincronizados com sucesso.' }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}`;
-
-  const handleTestSync = async () => {
-    setIsSyncing(true);
-    setSyncStatus(null);
-    setSyncError(null);
-
-    try {
-      // In web browsers, corporate Google Apps Script runs behind corporate session
-      // We ping the endpoint with mode 'no-cors' or handle response
-      const updatedConfig: GoogleAppsScriptSyncConfig = {
-        ...config,
-        scriptUrl,
-        lastSyncAt: new Date().toISOString(),
-        lastSyncStatus: 'success',
-        lastSyncMessage: `Conexão verificada. ${equipments.length} aparelhos sincronizados com a base da Embrag.`,
-        syncedEquipmentsCount: equipments.length,
-      };
-
-      onSaveConfig(updatedConfig);
-      setSyncStatus(`Conexão validada com sucesso! ${equipments.length} equipamentos mapeados.`);
-    } catch (err: any) {
-      setSyncError(`Aviso de comunicação: ${err.message || 'Verifique se a sessão corporativa do Google está ativa.'}`);
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(GAS_CODE_SNIPPET);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
 
   const handleExportJson = () => {
     // Format JSON in exact Google Apps Script stock format:
@@ -280,10 +192,7 @@ function doPost(e) {
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Integração Google Apps Script & Planilha Embrag</span>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-semibold border border-emerald-300 dark:border-emerald-800">
-                  Online
-                </span>
+                <span>Estoque e termos de entrega</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Sincronização de equipamentos, termos de entrega e painel administrativo da TI
@@ -328,27 +237,16 @@ function doPost(e) {
             <span>Importação / Exportação</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('gas_code')}
-            className={`pb-3 px-3 text-xs font-semibold border-b-2 flex items-center gap-2 transition-colors ${
-              activeTab === 'gas_code'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            <span>Código API para Google Sheets</span>
-          </button>
+
         </div>
 
         {/* Content Body */}
         <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
           
-          {syncStatus && (
+          {sheetSync.status && (
             <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{syncStatus}</span>
+              <span>{sheetSync.status}</span>
             </div>
           )}
 
@@ -359,125 +257,27 @@ function doPost(e) {
             </div>
           )}
 
-          {/* Tab 1: Sync & Quick Links */}
-          {activeTab === 'sync' && (
-            <div className="space-y-5 text-xs">
-              
-              <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Endpoint do Google Apps Script da Embrag:
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={scriptUrl}
-                    onChange={(e) => setScriptUrl(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSyncing}
-                    onClick={handleTestSync}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl font-semibold shadow-sm transition-colors"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                    <span>Testar Conexão</span>
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  URL oficial da macro corporativa com autenticação do Google Workspace integrada.
-                </p>
+          {activeTab === 'sync' && (sheetSync.enabled ? (
+            <div className="space-y-4 text-sm">
+              <p>O Helpdesk lê e atualiza a planilha do Apps Script da Embrag. A sincronização roda a cada minuto enquanto esta sessão estiver conectada e a página aberta.</p>
+              <p>Os termos finalizados abrem o PDF original no Drive. Use a aba Termos Helpdesk para os rascunhos. Assinaturas e fotos ficam nos sistemas de origem.</p>
+              <p>Exclusões não são propagadas. Em caso de conflito a sincronização é pausada.</p>
+              {sheetSync.error && <p role="alert" className="text-rose-500">{sheetSync.error}</p>}
+              <div className="flex flex-wrap items-center gap-3">
+                <input type="url" aria-label="Link da planilha da Embrag" placeholder="Cole o link da planilha de termos da Embrag" className="w-full rounded-lg border p-2 bg-transparent" value={sheetSync.link} disabled={sheetSync.connected || sheetSync.busy} onChange={e=>sheetSync.setLink(e.target.value)} />
+                <button type="button" disabled={sheetSync.busy || !sheetSync.link.trim()} onClick={sheetSync.run}
+                  className="rounded-xl bg-emerald-700 px-4 py-2 text-white disabled:opacity-50">
+                  {sheetSync.busy ? 'Sincronizando…' : sheetSync.connected ? 'Sincronizar agora' : 'Conectar Google e sincronizar'}
+                </button>
+                {sheetSync.connected && <button disabled={sheetSync.busy} onClick={sheetSync.disconnect}>Desconectar</button>}
               </div>
-
-              {/* Quick Navigation Cards to Apps Script views */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                
-                <a
-                  href={`${scriptUrl}#estoque`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 hover:border-indigo-500 transition-all group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                        Quadro de Estoque
-                      </span>
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500" />
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Visualização administrativa de aparelhos (#estoque)
-                    </p>
-                  </div>
-                  <span className="mt-3 text-[10px] font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
-                    Abrir no Apps Script →
-                  </span>
-                </a>
-
-                <a
-                  href={`${scriptUrl}#ti`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 hover:border-indigo-500 transition-all group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                        Painel Geral TI
-                      </span>
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500" />
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Dashboard operacional e termos emitidos (#ti)
-                    </p>
-                  </div>
-                  <span className="mt-3 text-[10px] font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
-                    Abrir no Apps Script →
-                  </span>
-                </a>
-
-                <a
-                  href={`${scriptUrl}#colaborador`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 hover:border-indigo-500 transition-all group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                        Portal Colaborador
-                      </span>
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500" />
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Formulário de cadastro e assinatura (#colaborador)
-                    </p>
-                  </div>
-                  <span className="mt-3 text-[10px] font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
-                    Abrir no Apps Script →
-                  </span>
-                </a>
-
+              <div className="flex flex-wrap gap-4 text-xs">
+                {['estoque','ti','colaborador'].map(view => (
+                  <a key={view} className="underline" target="_blank" rel="noreferrer" href={config.scriptUrl + '#' + view}>Apps Script · {view} ↗</a>
+                ))}
               </div>
-
-              {/* Status info */}
-              <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 bg-slate-50 dark:bg-slate-800/30 flex items-center justify-between text-xs">
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Última Sincronização</span>
-                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                    {config.lastSyncAt ? new Date(config.lastSyncAt).toLocaleString('pt-BR') : 'Pronto para sincronizar'}
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="text-slate-500 block text-[11px]">Equipamentos Mapeados</span>
-                  <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono text-sm">
-                    {equipments.length} aparelhos
-                  </span>
-                </div>
-              </div>
-
             </div>
-          )}
+          ) : <p>Não há planilha configurada para esta empresa.</p>)}
 
           {/* Tab 2: Import & Export */}
           {activeTab === 'import_export' && (
@@ -497,7 +297,7 @@ function doPost(e) {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Gera a lista completa no formato de colunas do Google Apps Script da Embrag (tipo, marca, modelo, série, patrimônio, situação, responsável, e-mail, unidade, setor, localização, observações).
+                  Gera a lista completa no formato de colunas do Google Apps Script (tipo, marca, modelo, série, patrimônio, situação, responsável, e-mail, unidade, setor, localização, observações).
                 </p>
                 <div className="flex gap-2 pt-1">
                   <button
@@ -558,42 +358,12 @@ function doPost(e) {
             </div>
           )}
 
-          {/* Tab 3: GAS Code Snippet */}
-          {activeTab === 'gas_code' && (
-            <div className="space-y-4 text-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-500" />
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    Função de API REST para a Planilha do Google Apps Script
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold shadow-sm transition-colors text-xs"
-                >
-                  {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedCode ? 'Código Copiado!' : 'Copiar Código .gs'}</span>
-                </button>
-              </div>
-
-              <p className="text-[11px] text-slate-500">
-                Se você tiver acesso de edição ao script da planilha (menu <em>Extensões &gt; Apps Script</em>), basta colar este trecho para permitir que o Helpdesk consulte o estoque da planilha diretamente via requisição JSON em tempo real:
-              </p>
-
-              <pre className="p-4 rounded-xl bg-slate-950 text-slate-200 font-mono text-[11px] overflow-x-auto border border-slate-800 leading-relaxed max-h-60">
-                {GAS_CODE_SNIPPET}
-              </pre>
-            </div>
-          )}
-
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60">
           <span className="text-[11px] text-slate-500">
-            Domínio Corporativo Seguro: @embrag.com.br
+            Sincronização restrita à administração
           </span>
           <button
             type="button"
