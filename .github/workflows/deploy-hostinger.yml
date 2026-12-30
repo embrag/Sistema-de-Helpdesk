@@ -1,16 +1,15 @@
 name: Deploy Helpdesk na Hostinger
 
-# A cada push na main: compila o Vite e envia o dist/ para a Hostinger via FTP.
+# A cada push na main: compila o Vite e envia o dist/ para a Hostinger via FTPS.
 # Os dois subdomínios (helpdesk.embrag.com.br e helpdesk.asbras.org.br)
 # apontam para a mesma pasta, então um deploy atualiza os dois.
 #
 # Segredos necessários no GitHub (Settings → Secrets and variables → Actions):
-#   FTP_SERVER    ex.: ftp.helpdesk.embrag.com.br (ou o IP/host que o hPanel mostrar)
+#   FTP_SERVER    IP ou host informado no hPanel, sem protocolo, porta ou caminho
 #   FTP_USERNAME  usuário FTP criado no hPanel (Arquivos → Contas FTP),
 #                 restrito à pasta domains/helpdesk.embrag.com.br/public_html
 #   FTP_PASSWORD  senha dessa conta FTP
-#   FTP_DIR       pasta de destino no servidor, ex.: /public_html/
-#                 (ajuste conforme a raiz da conta FTP criada)
+#   FTP_DIR       / se a raiz da conta FTP já for public_html
 
 on:
   push:
@@ -28,8 +27,31 @@ jobs:
     if: github.ref == 'refs/heads/main'
     name: Publicar pacote validado por FTPS
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: hostinger-helpdesk
+      cancel-in-progress: false
 
     steps:
+      - name: Obter scripts da revisão validada
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Validar configuração FTPS sem exibir valores
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_DIR: ${{ secrets.FTP_DIR }}
+        run: node scripts/validate-ftp.mjs
+
       - name: Baixar o pacote desta execução
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -43,15 +65,42 @@ jobs:
           test -s dist/index.html
           test -s dist/.htaccess
 
+      - name: Impedir a publicação de uma revisão antiga após a fila
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::A main avançou. Publique somente o pacote da revisão mais recente."
+            exit 1
+          fi
+
       - name: Enviar dist/ para a Hostinger (FTPS)
+        id: upload
+        timeout-minutes: 8
         uses: SamKirkland/FTP-Deploy-Action@3a9c65ae0fc12ac924ccef8afc26941cc43aad0b # v4.4.0
         with:
           protocol: ftps
+          timeout: 60000
+          log-level: minimal
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           local-dir: ./dist/
           server-dir: ${{ secrets.FTP_DIR }}
-          # Não apaga arquivos do servidor que não estejam no build
-          # (ex.: default.php). Troque para true se quiser espelho exato.
           dangerous-clean-slate: false
+
+      - name: Orientar recuperação da falha FTPS
+        if: failure() && steps.upload.outcome == 'failure'
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          Consulte o código na etapa de envio. Nenhuma nova tentativa de login será feita automaticamente.
+
+          - 530 — confira a conta dedicada e sua senha antes de repetir.
+          - ENOTFOUND — confira o host no hPanel e a resolução DNS.
+          - 550 — confira a pasta relativa à raiz da conta e as permissões de gravação.
+          - Timeout — confirme a disponibilidade do serviço antes de reexecutar o envio.
+          EOF
+
+      - name: Conferir o pacote publicado nos dois sites
+        run: node scripts/check-deployment.mjs dist

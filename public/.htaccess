@@ -15,15 +15,21 @@ RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
   Header always add Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests"
 </IfModule>
 
+# Deixar o servidor responder 404 para arquivos ausentes do Vite.
+RewriteRule ^assets/ - [L]
+
 # SPA fallback: rotas do React caem no index.html
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.html [L]
 
-# Cache longo para assets com hash, sem cache para o index
-<FilesMatch "\.(js|css|png|jpg|jpeg|webp|svg|ico|woff2?)$">
-  Header set Cache-Control "public, max-age=31536000, immutable"
-</FilesMatch>
-<FilesMatch "index\.html$">
-  Header set Cache-Control "no-cache"
-</FilesMatch>
+# Revalidar o HTML e arquivos de nome fixo, como os logos de cada empresa.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|css|png|jpg|jpeg|webp|svg|ico|woff2?)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  # O Vite acrescenta um hash de oito caracteres aos arquivos gerados.
+  <FilesMatch "-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|ico|woff2?)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+</IfModule>

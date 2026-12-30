@@ -223,6 +223,8 @@ npm run build
 
 ## 🔀 Fluxo de contribuição
 
+Consulte o [guia de publicação, monitoramento e recuperação](docs/operacao.md) para investigar falhas ou reverter uma versão.
+
 1. Crie uma branch a partir de `main` (`git switch -c feat/minha-alteracao`).
 2. Execute `npm run lint`, os testes aplicáveis e `npm run build`.
 3. Envie a branch (`git push -u origin feat/minha-alteracao`) e abra um pull request para `main`.
