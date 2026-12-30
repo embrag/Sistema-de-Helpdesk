@@ -1,12 +1,12 @@
-# Helpdesk & Gestão de Estoque Tecnológico
+# Helpdesk & Gestão de Estoque Tecnológico — Embrag e ASBRAS
 
 <div align="center">
 
 ![React](https://img.shields.io/badge/React%2019-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
-![TypeScript](https://img.shields.io/badge/TypeScript%205-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript%207-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
 ![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS_v4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)
 ![Google Cloud Firestore](https://img.shields.io/badge/Cloud_Firestore-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)
-![Vite](https://img.shields.io/badge/Vite%206-646CFF?style=for-the-badge&logo=vite&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite%208-646CFF?style=for-the-badge&logo=vite&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-emerald?style=for-the-badge)
 
 <br />
@@ -20,7 +20,7 @@
 ---
 
 <p align="center">
-  <img src="docs/images/manual_admin_hero.jpg" alt="Painel do Administrador de TI e Estoque Tecnológico" width="850px" style="border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.15);" />
+  <img src="src/assets/images/manual_admin_hero_1794498907575.jpg" alt="Painel do Administrador de TI e Estoque Tecnológico" width="850px" style="border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.15);" />
 </p>
 
 ---
@@ -35,18 +35,18 @@
 4. [Arquitetura do Banco de Dados (Cloud Firestore)](#-arquitetura-do-banco-de-dados)
 5. [Políticas de Segurança e Governança](#-políticas-de-segurança-e-governança)
 6. [Instalação e Execução Local](#-instalação-e-execução-local)
-7. [Como Subir para o GitHub](#-como-subir-para-o-github-passo-a-passo)
+7. [Fluxo de contribuição](#-fluxo-de-contribuição)
 
 ---
 
 ## 🚀 Visão Geral
 
-O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados técnicos e o gerenciamento patrimonial de todos os equipamentos de tecnologia da empresa.
+O **Helpdesk Embrag e ASBRAS** unifica o atendimento de chamados e o gerenciamento patrimonial das duas empresas. O tenant é determinado pelo domínio corporativo (`embrag.com.br` ou `asbras.org.br`) e os dados permanecem isolados por empresa.
 
 ### Destaques do Sistema:
 - **Acesso Exclusivo e Isolamento do Estoque:** Controle de acesso baseado em papéis (RBAC) com bloqueio tanto na interface quanto nas regras de segurança do servidor Firestore.
 - **Rastreamento Físico e de Custódia:** Saiba em tempo real com quem está cada aparelho, em qual unidade, setor e localização física (sala, estação ou depósito).
-- **Termos com Assinatura Eletrônica:** Coleta de assinaturas manuscritas no Canvas touchscreen com protocolo oficial (`EMB-TRM-2026-XXXX`).
+- **Termos com Assinatura Eletrônica:** Modelos e marcas por empresa, com protocolos `EMB-TRM-AAAA-...` ou `ASBRAS-TRM-AAAA-...`.
 - **Triagem no Kanban com Atribuição Atômica:** Distribuição justa de chamados entre técnicos sem duplicidade de atendimento.
 - **Trilha Imutável de Auditoria:** Snapshots auditáveis antes/depois de cada ação para conformidade com a LGPD e governança corporativa.
 
@@ -57,14 +57,14 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
 | Camada | Tecnologia | Finalidade |
 | :--- | :--- | :--- |
 | **Frontend Framework** | **React 19** | Biblioteca declarativa de componentes reativos e alta performance. |
-| **Linguagem** | **TypeScript 5.x** | Tipagem estrita de contratos de dados, interfaces e validações. |
+| **Linguagem** | **TypeScript 7.x** | Tipagem estrita de contratos de dados, interfaces e validações. |
 | **Estilização & UI** | **Tailwind CSS v4** | Design responsivo, temas Claro/Escuro e microinterações polidas. |
 | **Ícones** | **Lucide React** | Conjunto coeso de ícones vetoriais modernos. |
-| **Banco de Dados** | **Google Cloud Firestore (Native Mode)** | Banco de dados NoSQL NoSQL em tempo real, multi-região e altamente escalável. |
-| **Autenticação** | **Firebase Auth & Google Workspace** | Single Sign-On (SSO) com validação de domínio institucional (`@embrag.com.br`). |
-| **Assinatura Digital** | **HTML5 Canvas API** | Captura responsiva de assinaturas touchscreen vetorizadas em WebP. |
+| **Banco de Dados** | **Google Cloud Firestore** | Banco de dados NoSQL em tempo real para chamados, estoque, termos e auditoria. |
+| **Autenticação** | **Firebase Auth & Google Workspace** | Single Sign-On (SSO) com validação dos domínios `@embrag.com.br` e `@asbras.org.br`. |
+| **Assinatura Eletrônica** | **HTML5 Canvas API** | Captura da assinatura em PNG e vínculo ao destinatário autenticado. |
 | **Tratamento de Imagens** | **WebP Canvas Compressor** | Otimização e compressão client-side de fotos para salvar direto no documento. |
-| **Build & Dev Server** | **Vite 6** | Inicialização instantânea e empacotamento otimizado. |
+| **Build & Dev Server** | **Vite 8** | Inicialização instantânea e empacotamento otimizado. |
 
 ---
 
@@ -73,12 +73,12 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
 ### 1. Módulo do Colaborador (Funcionário)
 
 <p align="center">
-  <img src="docs/images/manual_usuario_hero.jpg" alt="Colaborador utilizando o Helpdesk" width="750px" style="border-radius: 12px;" />
+  <img src="src/assets/images/manual_usuario_hero_1794498907075.jpg" alt="Colaborador utilizando o Helpdesk" width="750px" style="border-radius: 12px;" />
 </p>
 
 #### Passo 1.1: Acesso Corporativo com Google SSO
 - O colaborador acessa o portal e clica em **"Entrar com Google"**.
-- O sistema valida a conta `@empresa.com.br` e identifica automaticamente seu nome, e-mail e departamento.
+- O sistema aceita contas `@embrag.com.br` e `@asbras.org.br` e identifica o tenant pelo domínio corporativo.
 
 #### Passo 1.2: Abertura de Chamado de Suporte
 - Clique em **"+ Novo Chamado"**.
@@ -86,7 +86,7 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
 - Um número de ticket sequencial é emitido (ex: `TKT-2026-0042`) e o prazo limite de SLA é calculado no ato.
 
 <p align="center">
-  <img src="docs/images/step_abrir_chamado.jpg" alt="Formulário de Abertura de Chamado" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
+  <img src="src/assets/images/step_abrir_chamado_1794498920326.jpg" alt="Formulário de Abertura de Chamado" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
 </p>
 
 #### Passo 1.3: Acompanhamento e Notificações
@@ -98,7 +98,7 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
 - A assinatura manuscrita é feita diretamente na tela com o dedo ou com o mouse.
 
 <p align="center">
-  <img src="docs/images/step_entrega_assinatura.jpg" alt="Coleta de Assinatura Eletrônica no Canvas" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
+  <img src="src/assets/images/step_entrega_assinatura_1794498920594.jpg" alt="Coleta de Assinatura Eletrônica no Canvas" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
 </p>
 
 ---
@@ -111,7 +111,7 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
 - Suporte a **Notas Técnicas Internas**: diagnósticos confidenciais visíveis apenas para a equipe de TI.
 
 <p align="center">
-  <img src="docs/images/step_kanban_triagem.jpg" alt="Quadro Kanban de Atendimento" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
+  <img src="src/assets/images/step_kanban_triagem_1794498933772.jpg" alt="Quadro Kanban de Atendimento" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
 </p>
 
 #### Passo 2.2: Estoque Tecnológico – Cadastro e Visualização em Cartões
@@ -122,7 +122,7 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
   - ⚫ **Baixados:** Bens desativados preservados para fins de auditoria contábil.
 
 <p align="center">
-  <img src="docs/images/step_estoque_cards.jpg" alt="Quadro de Cartões do Estoque Tecnológico" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
+  <img src="src/assets/images/step_estoque_cards_1794498933945.jpg" alt="Quadro de Cartões do Estoque Tecnológico" width="650px" style="border-radius: 12px; border: 1px solid #cbd5e1;" />
 </p>
 
 #### Passo 2.3: Movimentações de Custódia (Entrega e Devolução)
@@ -134,8 +134,7 @@ O **Helpdesk Embrag** foi desenvolvido para unificar o atendimento de chamados t
 
 ## 🗄 Arquitetura do Banco de Dados
 
-O banco de dados é operado no **Cloud Firestore** sob o ID de projeto:  
-`ai-studio-empresatihelpdesk-37ec10b9-03d7-4226-a63f-3fd3365d34ca`.
+O banco de dados é operado no **Cloud Firestore**. Projeto e database ID são definidos pela configuração Firebase do ambiente; confira `firebase-applet-config.json` antes de executar em um ambiente próprio.
 
 ```
 ===================================================================================
@@ -173,7 +172,8 @@ O banco de dados é operado no **Cloud Firestore** sob o ID de projeto:
                                           │ • PK: id (term-...)                   │
                                           │ • UK: protocol (EMB-TRM-...)          │
                                           │ • FK: equipmentId, recipientEmail     │
-                                          │ • recipientSignature (Canvas WebP)    │
+                                          │ • tenantDomain, signerEmail           │
+                                          │ • signatureDataUrl (Canvas PNG)       │
                                           └───────────────────────────────────────┘
 ```
 
@@ -182,36 +182,31 @@ O banco de dados é operado no **Cloud Firestore** sob o ID de projeto:
 ## 🛡 Políticas de Segurança e Governança
 
 As regras do Firestore (`firestore.rules`) implementam a seguinte matriz de proteção:
-1. **Estoque Tecnológico:** Consultas e escritas bloqueadas no servidor para qualquer usuário sem o papel de Administrador.
+1. **Estoque Tecnológico:** Leitura permitida à equipe de TI (`admin` e `agent`) do mesmo tenant; criação e edição restritas a `admin`; exclusão negada.
 2. **Imutabilidade em Logs:** As coleções `/inventory_movements` e `/audit_logs` possuem a diretiva estrita `allow update, delete: if false;`. Nenhuma movimentação ou registro de log pode ser alterado ou apagado.
-3. **Compressão WebP Local:** As imagens opcionais dos equipamentos são redimensionadas no navegador e armazenadas em WebP compactado, eliminando dependência de buckets abertos ou custos adicionais.
+3. **Fotos do Estoque:** As imagens opcionais dos equipamentos são redimensionadas e convertidas em WebP no navegador antes de serem salvas no Firestore; o fluxo não usa um bucket de imagens.
 
 ---
 
 ## 💻 Instalação e Execução Local
 
 ### Pré-requisitos
-- **Node.js:** Versão 18.x ou superior (recomendado 20.x ou 22.x).
-- **NPM:** Versão 9.x ou superior.
+- **Node.js:** Versão 24, a mesma validada no CI.
+- **NPM:** Incluído com o Node.js.
 
 ### 1. Clonar o Repositório
 ```bash
-git clone https://github.com/SEU_USUARIO/helpdesk-embrag.git
-cd helpdesk-embrag
+git clone https://github.com/embrag/Sistema-de-Helpdesk.git
+cd Sistema-de-Helpdesk
 ```
 
 ### 2. Instalar as Dependências
 ```bash
-npm install
+npm ci
 ```
 
-### 3. Configurar Variáveis de Ambiente
-Copie o arquivo de exemplo:
-```bash
-cp .env.example .env
-```
-
-*(O arquivo `firebase-applet-config.json` já contém a identificação da base de dados e do cliente de autenticação Google).*
+### 3. Configurar Firebase
+O frontend usa `firebase-applet-config.json` como configuração cliente do Firebase. Ao configurar outro projeto, substitua esses valores pelos dados da aplicação Web correspondente e configure as restrições de API e domínio no Google Cloud. Essa configuração cliente não é uma credencial de conta de serviço; nunca adicione chaves privadas, arquivos de service account ou segredos ao repositório. O projeto não requer `GEMINI_API_KEY` nem `APP_URL`.
 
 ### 4. Executar em Modo de Desenvolvimento
 ```bash
@@ -226,41 +221,15 @@ npm run build
 
 ---
 
-## 📤 Como Subir para o GitHub (Passo a Passo)
+## 🔀 Fluxo de contribuição
 
-Siga os comandos abaixo no seu terminal para enviar o projeto ao seu repositório no GitHub:
-
-### Passo 1: Inicializar o Repositório Git Local
-```bash
-git init -b main
-```
-
-### Passo 2: Adicionar todos os arquivos
-```bash
-git add .
-```
-
-### Passo 3: Criar o Primeiro Commit
-```bash
-git commit -m "feat: implementacao completa do Helpdesk e Estoque Tecnologico Embrag"
-```
-
-### Passo 4: Conectar ao Repositório Remoto no GitHub
-Crie um novo repositório vazio no GitHub (ex: `helpdesk-embrag`) e vincule com o comando:
-```bash
-git remote add origin https://github.com/SEU_USUARIO/helpdesk-embrag.git
-```
-*(Substitua `SEU_USUARIO` pelo seu nome de usuário no GitHub).*
-
-### Passo 5: Enviar os Arquivos
-```bash
-git push -u origin main
-```
-
-Pronto! Seu projeto estará publicado no GitHub com documentação visual, fotos, arquitetura de banco de dados e instruções completas para qualquer membro da equipe.
+1. Crie uma branch a partir de `main` (`git switch -c feat/minha-alteracao`).
+2. Execute `npm run lint`, os testes aplicáveis e `npm run build`.
+3. Envie a branch (`git push -u origin feat/minha-alteracao`) e abra um pull request para `main`.
+4. Aguarde as verificações de CI. O fluxo de publicação usa o artefato validado e envia apenas `dist/`; regras do Firestore são implantadas separadamente.
 
 ---
 
 <div align="center">
-  <sub>Desenvolvido com foco em alta disponibilidade, conformidade com a LGPD e governança corporativa de TI para a Embrag.</sub>
+  <sub>Desenvolvido para o atendimento de TI da Embrag e da ASBRAS, com isolamento por empresa e governança corporativa.</sub>
 </div>

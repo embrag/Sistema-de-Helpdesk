@@ -1,3 +1,4 @@
+import { STATIC_TENANT_BRANDS, detectTenantDomainFromHostname } from '../lib/tenants';
 import React, { useState } from 'react';
 import {
   X,
@@ -37,6 +38,8 @@ export const UserManualModal: React.FC<UserManualModalProps> = ({
   initialMode = 'user',
 }) => {
   const { theme } = useTheme();
+  const domain = currentUser?.corporateDomain || detectTenantDomainFromHostname();
+  const company = domain ? STATIC_TENANT_BRANDS[domain]?.name : '';
   const isAdmin = currentUser?.role === 'admin';
   const [activeManual, setActiveManual] = useState<'user' | 'admin'>(
     initialMode === 'admin' && isAdmin ? 'admin' : 'user'
@@ -205,7 +208,7 @@ export const UserManualModal: React.FC<UserManualModalProps> = ({
                       Guia de Utilização Corporativo
                     </span>
                     <h3 className="text-xl sm:text-2xl font-extrabold mt-1 tracking-tight text-slate-900 dark:text-white">
-                      Bem-vindo ao Helpdesk Embrag
+                      Bem-vindo ao Helpdesk {company}
                     </h3>
                     <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-2 leading-relaxed">
                       Este portal é o seu canal direto e ágil com a equipe de Tecnologia da Informação.
@@ -256,7 +259,7 @@ export const UserManualModal: React.FC<UserManualModalProps> = ({
                       <li>Acesse o link do Helpdesk no seu navegador.</li>
                       <li>Clique no botão <strong className="text-emerald-700 dark:text-emerald-400">"Entrar com Google"</strong>.</li>
                       <li>
-                        Selecione sua conta de e-mail institucional terminada em <code className="px-1.5 py-0.5 rounded font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-emerald-800 dark:text-emerald-300 border border-slate-200 dark:border-slate-700">@embrag.com.br</code>.
+                        Selecione sua conta de e-mail institucional terminada em <code className="px-1.5 py-0.5 rounded font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-emerald-800 dark:text-emerald-300 border border-slate-200 dark:border-slate-700">{domain ? '@' + domain : 'da sua empresa'}</code>.
                       </li>
                       <li>O sistema identificará automaticamente seu nome, e-mail e departamento.</li>
                     </ul>
@@ -637,7 +640,7 @@ export const UserManualModal: React.FC<UserManualModalProps> = ({
                       <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40">
                         <strong className="text-indigo-800 dark:text-indigo-400 block mb-1 font-bold">Atribuir Administrador</strong>
                         <p className="text-slate-700 dark:text-slate-300 text-[11px] leading-relaxed">
-                          Insira o e-mail <code className="font-mono text-[10px] text-slate-900 dark:text-slate-100">@embrag.com.br</code> na aba "Papéis & Permissões" e selecione "Administrador".
+                          Insira o e-mail <code className="font-mono text-[10px] text-slate-900 dark:text-slate-100">{domain ? '@' + domain : 'da sua empresa'}</code> na aba "Papéis & Permissões" e selecione "Administrador".
                         </p>
                       </div>
 

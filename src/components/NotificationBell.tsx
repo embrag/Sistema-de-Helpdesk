@@ -244,8 +244,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                         Para: {notif.recipientEmail}
                       </span>
 
-                      {/* Button to preview the sent email */}
-                      {notif.emailSent && (
+                      {/* Prévia da notificação */}
+                      {(notif.preview || notif.emailSent) && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -259,7 +259,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                           }`}
                         >
                           <Mail className="w-3 h-3" />
-                          <span>Ver E-mail</span>
+                          <span>Ver prévia</span>
                         </button>
                       )}
                     </div>

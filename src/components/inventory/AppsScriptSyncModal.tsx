@@ -148,7 +148,7 @@ export const AppsScriptSyncModal: React.FC<AppsScriptSyncModalProps> = ({
           internalCode: it.codigo || it.internalCode || `EQP-${Date.now() + idx}`,
           assetTag: it.patrimonio || it.patrimônio || it.assetTag || '',
           category: cat,
-          brand: it.marca || it.fabricante || 'Embrag',
+          brand: it.marca || it.fabricante || 'Não informada',
           model: it.modelo || 'Corporativo',
           name: `${it.marca || 'Equipamento'} ${it.modelo || ''}`.trim(),
           serialNumber: it.serie || it.série || it.serialNumber || '',

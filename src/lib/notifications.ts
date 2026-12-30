@@ -31,101 +31,16 @@ export function playNotificationSound() {
   }
 }
 
-/**
- * Generates official corporate HTML email template for dispatch
- */
-export function generateCorporateEmailHtml(
-  type: NotificationType,
-  ticket: Ticket,
-  recipientName: string,
-  extraMessage?: string
-): { subject: string; html: string } {
-  let subject = '';
-  let badgeLabel = '';
-  let badgeColor = '#4f46e5';
-
+// Só existe prévia no cliente. Entrega por e-mail exige confirmação do servidor.
+function previewSubject(type: NotificationType, ticket: Ticket): string {
   switch (type) {
-    case 'created':
-      subject = `[Novo Chamado ${ticket.code}] ${ticket.title} - Helpdesk`;
-      badgeLabel = 'NOVO CHAMADO REGISTRADO';
-      badgeColor = '#4f46e5';
-      break;
-    case 'status_updated':
-      subject = `[Atualização ${ticket.code}] Status alterado para ${ticket.status.toUpperCase()} - Helpdesk`;
-      badgeLabel = `STATUS: ${ticket.status.replace('_', ' ').toUpperCase()}`;
-      badgeColor = ticket.status === 'resolvido' ? '#10b981' : '#2563eb';
-      break;
-    case 'assigned':
-      subject = `[Atribuição ${ticket.code}] Técnico designado para seu atendimento - Helpdesk`;
-      badgeLabel = 'TÉCNICO ATRIBUÍDO';
-      badgeColor = '#8b5cf6';
-      break;
-    case 'new_comment':
-      subject = `[Nova Mensagem ${ticket.code}] Resposta adicionada ao chamado - Helpdesk`;
-      badgeLabel = 'NOVA RESPOSTA';
-      badgeColor = '#06b6d4';
-      break;
+    case 'created': return `[Novo Chamado ${ticket.code}] ${ticket.title} - Helpdesk`;
+    case 'status_updated': return `[Atualização ${ticket.code}] Status alterado para ${ticket.status.toUpperCase()} - Helpdesk`;
+    case 'assigned': return `[Atribuição ${ticket.code}] Técnico designado para seu atendimento - Helpdesk`;
+    case 'new_comment': return `[Nova Mensagem ${ticket.code}] Resposta adicionada ao chamado - Helpdesk`;
   }
-
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0f172a; color: #f8fafc; padding: 24px; border-radius: 12px; max-width: 600px; margin: 0 auto; border: 1px solid #1e293b;">
-      <div style="border-bottom: 1px solid #334155; padding-bottom: 16px; margin-bottom: 20px;">
-        <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #818cf8; font-weight: 700;">
-          Helpdesk Corporativo
-        </div>
-        <h2 style="margin: 8px 0 0 0; color: #ffffff; font-size: 18px; font-weight: 700;">
-          Notificação de Chamado Corporativo
-        </h2>
-      </div>
-
-      <div style="margin-bottom: 20px;">
-        <span style="display: inline-block; background-color: ${badgeColor}22; color: ${badgeColor}; border: 1px solid ${badgeColor}44; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase;">
-          ${badgeLabel}
-        </span>
-      </div>
-
-      <p style="font-size: 14px; line-height: 1.6; color: #cbd5e1; margin-bottom: 16px;">
-        Olá, <strong>${recipientName}</strong>,<br/>
-        ${extraMessage || `Houve uma movimentação no chamado corporativo <strong>${ticket.code}</strong>.`}
-      </p>
-
-      <div style="background-color: #1e293b; border-radius: 8px; padding: 16px; margin-bottom: 20px; border: 1px solid #334155;">
-        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-          <tr>
-            <td style="color: #94a3b8; padding: 6px 0; width: 35%;">Código do Chamado:</td>
-            <td style="color: #ffffff; font-weight: 600; font-family: monospace;">${ticket.code}</td>
-          </tr>
-          <tr>
-            <td style="color: #94a3b8; padding: 6px 0;">Assunto:</td>
-            <td style="color: #ffffff; font-weight: 600;">${ticket.title}</td>
-          </tr>
-          <tr>
-            <td style="color: #94a3b8; padding: 6px 0;">Departamento:</td>
-            <td style="color: #cbd5e1;">${ticket.department}</td>
-          </tr>
-          <tr>
-            <td style="color: #94a3b8; padding: 6px 0;">Prioridade / SLA:</td>
-            <td style="color: #cbd5e1; text-transform: uppercase; font-weight: 600;">${ticket.priority} (${new Date(ticket.slaDueDate).toLocaleString()})</td>
-          </tr>
-          <tr>
-            <td style="color: #94a3b8; padding: 6px 0;">Responsável:</td>
-            <td style="color: #cbd5e1;">${ticket.assignedToName || 'Equipe de Triagem TI'}</td>
-          </tr>
-        </table>
-      </div>
-
-      <div style="border-top: 1px solid #334155; padding-top: 16px; font-size: 11px; color: #64748b; line-height: 1.5;">
-        Mensagem gerada automaticamente pelo Sistema de Helpdesk. Não responda diretamente a este e-mail. Para interagir com a equipe técnica, acesse o portal corporativo com sua conta Google corporativa.
-      </div>
-    </div>
-  `;
-
-  return { subject, html };
 }
 
-/**
- * Creates and stores a notification + simulated email dispatch
- */
 export function createNotification(
   type: NotificationType,
   ticket: Ticket,
@@ -141,7 +56,6 @@ export function createNotification(
       ticket.tenantDomain !== actor.corporateDomain ||
       !recipientEmail.endsWith('@' + actor.corporateDomain)) return null;
   const recipientName = fromRequester ? ticket.assignedToName || 'Equipe de TI' : ticket.requesterName;
-  const { subject, html } = generateCorporateEmailHtml(type, ticket, recipientName, message);
 
   const notification: HelpdeskNotification = {
     actorEmail,
@@ -161,9 +75,17 @@ export function createNotification(
     recipientName,
     createdAt: new Date().toISOString(),
     read: false,
-    emailSent: emailEnabled,
-    emailSubject: subject,
-    emailHtmlPreview: html,
+    emailSent: false,
+    ...(emailEnabled && {
+      emailSubject: previewSubject(type, ticket),
+      preview: {
+        title: ticket.title,
+        department: ticket.department,
+        priority: ticket.priority,
+        slaDueDate: ticket.slaDueDate,
+        assignedTo: ticket.assignedToName || 'Equipe de triagem',
+      }
+    }),
   };
 
   return notification;

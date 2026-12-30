@@ -1,3 +1,6 @@
+import { ticketPatch, type TicketChange } from './features/tickets/changes';
+import { updateTicketSafely } from './features/tickets/persistence';
+import { saveEquipmentWithConfirmation } from './features/inventory/persistence';
 import { useSheetSync } from './lib/useSheetSync';
 import React, { useState, useEffect } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -7,7 +10,7 @@ import {
   logoutUser,
   testFirestoreConnection,
   subscribeToCloudTickets,
-  saveCloudTicket,
+  createCloudTicket,
   subscribeToCloudComments,
   addCloudComment,
   saveCloudNotification,
@@ -68,6 +71,7 @@ import { Header } from './components/Header';
 import { LoginView } from './components/LoginView';
 import { TicketList } from './components/TicketList';
 import { TicketKanban } from './components/TicketKanban';
+import { MyDeliveryTermsPanel } from './components/MyDeliveryTermsPanel';
 import { DashboardStats } from './components/DashboardStats';
 import { AuditLogsViewer } from './components/AuditLogsViewer';
 import { TechInventoryView } from './components/inventory/TechInventoryView';
@@ -111,7 +115,8 @@ export default function App() {
   }, [receipt]);
   const [notificationError, setNotificationError] = useState(false);
   const [notifications, setNotifications] = useState<HelpdeskNotification[]>([]);
-  const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const selectedTicket = tickets.find(t => t.id === selectedTicketId);
   const [currentComments, setCurrentComments] = useState<TicketComment[]>([]);
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -184,7 +189,7 @@ export default function App() {
     setDeliveryTerms([]);
     setReceipt('');
     setNotifications([]);
-    setSelectedTicket(null);
+    setSelectedTicketId(null);
     setCurrentComments([]);
     setActiveToast(null);
     setPreviewEmailNotif(null);
@@ -328,7 +333,7 @@ export default function App() {
       (cloudTickets) => {
         if (!active) return;
         setTickets(cloudTickets);
-        setSelectedTicket(prev => prev ? cloudTickets.find(t => t.id === prev.id) ?? null : null);
+        setSelectedTicketId(id => id && cloudTickets.some(t => t.id === id) ? id : null);
         for (const n of queueAlerts(cloudTickets, currentUser)) {
           if (!openings.has(n.id)) {
             n.read = !!localStorage.getItem(email + ':queue-' + n.ticketId);
@@ -432,7 +437,7 @@ export default function App() {
     }
     setCurrentUser(null);
     saveCachedUser(null);
-    setSelectedTicket(null);
+    setSelectedTicketId(null);
   };
 
   const handleMockLogin = (role: 'admin' | 'user' | 'agent', email: string, name: string) => {
@@ -464,7 +469,7 @@ export default function App() {
   const handleSelectTicketById = (ticketId: string) => {
     const found = tickets.find((t) => t.id === ticketId);
     if (found) {
-      setSelectedTicket(found);
+      setSelectedTicketId(found.id);
     }
   };
 
@@ -506,7 +511,7 @@ export default function App() {
       saveStoredTickets(updated);
     } else {
       try {
-        await saveCloudTicket(tenantTicket);
+        await createCloudTicket(tenantTicket);
       } catch (error) {
         logger.warn('Falha ao salvar chamado', { error: String(error) });
         return false;
@@ -533,50 +538,36 @@ export default function App() {
     return true;
   };
 
-  // 2. Ticket Status Updated Action
+  async function changeTicket(expected: Ticket, change: TicketChange) {
+    try {
+      if (import.meta.env.DEV && !auth.currentUser) {
+        const patch = ticketPatch(expected, expected, change, new Date().toISOString());
+        if (!patch) return null;
+        const next = { ...expected, ...patch };
+        const updated = tickets.map(t => t.id === next.id ? next : t);
+        saveStoredTickets(updated);
+        setTickets(updated);
+        return next;
+      }
+      // Em produção apenas o listener autorizado substitui a lista.
+      return await updateTicketSafely(expected, change);
+    } catch {
+      alert('Não foi possível confirmar a alteração. Confira os dados atuais do chamado e tente novamente.');
+      return null;
+    }
+  }
+
   const handleUpdateStatus = async (ticketId: string, status: TicketStatus) => {
-    if (tickets.find(t => t.id === ticketId)?.status === status) return;
-    let affectedTicket: Ticket | null = null;
-    let oldStatus = '';
-
-    const updated = tickets.map((t) => {
-      if (t.id === ticketId) {
-        oldStatus = t.status;
-        const isResolved = status === 'resolvido' || status === 'fechado';
-        const modified: Ticket = {
-          ...t,
-          status,
-          updatedAt: new Date().toISOString(),
-          resolvedAt: isResolved && !t.resolvedAt ? new Date().toISOString() : t.resolvedAt,
-        };
-        affectedTicket = modified;
-        return modified;
-      }
-      return t;
-    });
-
-    setTickets(updated);
-    if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updated);
-
+    const ticket = tickets.find(t => t.id === ticketId);
+    if (!currentUser || !ticket || ticket.status === status) return;
+    const oldStatus = ticket.status;
+    const affectedTicket = await changeTicket(ticket, { status });
     if (affectedTicket) {
-      try {
-        await saveCloudTicket(affectedTicket);
-      } catch (error) {
-        logger.warn('Falha ao atualizar status', { error: String(error) });
-        return;
-      }
-    }
-
-    if (selectedTicket && selectedTicket.id === ticketId && affectedTicket) {
-      setSelectedTicket(affectedTicket);
-    }
-
-    if (currentUser && affectedTicket) {
       recordAuditLog({
         id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         action: 'status_changed',
         ticketId,
-        ticketCode: (affectedTicket as Ticket).code,
+        ticketCode: affectedTicket.code,
         performedByUid: currentUser.uid,
         performedByEmail: currentUser.email,
         performedByName: currentUser.name,
@@ -611,31 +602,7 @@ export default function App() {
         return;
       }
 
-      // Update local state
-      const updated = tickets.map((t) => {
-        if (t.id === ticketId) {
-          return {
-            ...t,
-            assignedToUid: currentUser.uid,
-            assignedToName: currentUser.name,
-            assignedToEmail: currentUser.email,
-            status: t.status === 'novo' ? ('em_atendimento' as TicketStatus) : t.status,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-        return t;
-      });
-
-      setTickets(updated);
-      if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updated);
-
-      const refreshed = updated.find((t) => t.id === ticketId);
-
-
-      if (refreshed && selectedTicket?.id === ticketId) {
-        setSelectedTicket(refreshed);
-      }
-
+      const refreshed = result.ticket;
       recordAuditLog({
         id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         action: 'assigned',
@@ -665,46 +632,18 @@ export default function App() {
     }
   };
 
-  // 4. Ticket Priority Updated Action
-  const handleUpdatePriority = (ticketId: string, priority: TicketPriority) => {
+  const handleUpdatePriority = async (ticketId: string, priority: TicketPriority) => {
+    const ticket = tickets.find(t => t.id === ticketId);
+    if (!currentUser || !ticket || currentUser.role === 'user' || ticket.priority === priority) return;
+    const oldPriority = ticket.priority;
     const hours = config.slaHours[priority] || 24;
-    const slaDueDate = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
-
-    let affected: Ticket | null = null;
-    let oldPriority = '';
-
-    const updated = tickets.map((t) => {
-      if (t.id === ticketId) {
-        oldPriority = t.priority;
-        const modified = {
-          ...t,
-          priority,
-          slaDueDate,
-          updatedAt: new Date().toISOString(),
-        };
-        affected = modified;
-        return modified;
-      }
-      return t;
-    });
-
-    setTickets(updated);
-    if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updated);
-
+    const affected = await changeTicket(ticket, { priority, hours });
     if (affected) {
-      saveCloudTicket(affected).catch((e) => logger.warn('Sync cloud ticket', e));
-    }
-
-    if (selectedTicket && selectedTicket.id === ticketId && affected) {
-      setSelectedTicket(affected);
-    }
-
-    if (currentUser && affected) {
       recordAuditLog({
         id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         action: 'priority_changed',
         ticketId,
-        ticketCode: (affected as Ticket).code,
+        ticketCode: affected.code,
         performedByUid: currentUser.uid,
         performedByEmail: currentUser.email,
         performedByName: currentUser.name,
@@ -750,7 +689,6 @@ export default function App() {
       const updated = tickets.map(t => t.id === refreshed.id ? refreshed : t);
       setTickets(updated);
       saveStoredTickets(updated);
-      setSelectedTicket(refreshed);
       return true;
     } else {
       try {
@@ -841,22 +779,20 @@ export default function App() {
       ...equipment,
       tenantDomain: currentUser?.corporateDomain || equipment.tenantDomain,
     };
-    let updatedList: Equipment[];
-    if (isNew) {
-      updatedList = [tenantEquipment, ...equipments];
-    } else {
-      updatedList = equipments.map((e) => (e.id === equipment.id ? tenantEquipment : e));
-    }
+    await saveEquipmentWithConfirmation(tenantEquipment, persistEquipment, saved => {
+      setEquipments(current => {
+        const updated = current.some(item => item.id === saved.id)
+          ? current.map(item => item.id === saved.id ? saved : item)
+          : [saved, ...current];
+        saveStoredEquipment(updated);
+        return updated;
+      });
 
-    setEquipments(updatedList);
-    saveStoredEquipment(updatedList);
-
-    realtimeSync.broadcast({
-      type: isNew ? 'EQUIPMENT_CREATED' : 'EQUIPMENT_UPDATED',
-      equipment: tenantEquipment,
+      realtimeSync.broadcast({
+        type: isNew ? 'EQUIPMENT_CREATED' : 'EQUIPMENT_UPDATED',
+        equipment: saved,
+      });
     });
-
-    saveCloudEquipment(tenantEquipment).catch((e) => logger.warn('Sync cloud equipment', e));
 
     if (currentUser) {
       recordAuditLog({
@@ -937,12 +873,15 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const updatedList = equipments.map((e) => (e.id === equipmentId ? updated : e));
-    setEquipments(updatedList);
-    saveStoredEquipment(updatedList);
+    await saveEquipmentWithConfirmation(updated, persistEquipment, saved => {
+      setEquipments(current => {
+        const updatedList = current.map(equipment => equipment.id === saved.id ? saved : equipment);
+        saveStoredEquipment(updatedList);
+        return updatedList;
+      });
 
-    realtimeSync.broadcast({ type: 'EQUIPMENT_UPDATED', equipment: updated });
-    saveCloudEquipment(updated).catch((e) => logger.warn('Sync cloud equipment photos', e));
+      realtimeSync.broadcast({ type: 'EQUIPMENT_UPDATED', equipment: saved });
+    });
   };
 
   const handleSaveDeliveryTerm = async (term: DeliveryTerm) => {
@@ -998,10 +937,14 @@ export default function App() {
     saveStoredGasConfig(newConfig);
   };
 
+  const persistEquipment = async (equipment: Equipment) => {
+    if (!import.meta.env.DEV || auth.currentUser) await saveCloudEquipment(equipment);
+  };
+
   const handleImportEquipments = async (importedList: Partial<Equipment>[]): Promise<number> => {
-    let count = 0;
     const nowIso = new Date().toISOString();
-    const newEquipments: Equipment[] = [];
+    const itemsToSave: Equipment[] = [];
+    const createdIds = new Set<string>();
 
     importedList.forEach((item, index) => {
       const code = item.internalCode || `EQP-${Date.now() + index}`;
@@ -1017,8 +960,7 @@ export default function App() {
           id: existing.id,
           updatedAt: nowIso,
         };
-        saveCloudEquipment(merged).catch(() => {});
-        count++;
+        itemsToSave.push(merged);
       } else {
         const full: Equipment = {
           tenantDomain: currentUser?.corporateDomain,
@@ -1042,16 +984,35 @@ export default function App() {
           createdAt: nowIso,
           updatedAt: nowIso,
         };
-        newEquipments.push(full);
-        saveCloudEquipment(full).catch(() => {});
-        count++;
+        itemsToSave.push(full);
+        createdIds.add(full.id);
       }
     });
 
-    if (newEquipments.length > 0) {
-      const mergedAll = [...newEquipments, ...equipments];
-      setEquipments(mergedAll);
-      saveStoredEquipment(mergedAll);
+    const confirmed: Equipment[] = [];
+    const results = await Promise.allSettled(itemsToSave.map((equipment) =>
+      saveEquipmentWithConfirmation(equipment, persistEquipment, saved => confirmed.push(saved))
+    ));
+    const failedCount = results.filter(result => result.status === 'rejected').length;
+
+    if (confirmed.length > 0) {
+      const confirmedById = new Map(confirmed.map(equipment => [equipment.id, equipment]));
+      setEquipments(current => {
+        const currentIds = new Set(current.map(equipment => equipment.id));
+        const updated = [
+          ...confirmed.filter(equipment => !currentIds.has(equipment.id)),
+          ...current.map(equipment => confirmedById.get(equipment.id) ?? equipment),
+        ];
+        saveStoredEquipment(updated);
+        return updated;
+      });
+
+      for (const equipment of confirmed) {
+        realtimeSync.broadcast({
+          type: createdIds.has(equipment.id) ? 'EQUIPMENT_CREATED' : 'EQUIPMENT_UPDATED',
+          equipment,
+        });
+      }
     }
 
     if (currentUser) {
@@ -1062,12 +1023,18 @@ export default function App() {
         performedByEmail: currentUser.email,
         performedByName: currentUser.name,
         performedByRole: currentUser.role,
-        details: `Sincronização / Importação de estoque via Google Apps Script: ${count} aparelhos processados.`,
+        details: `Sincronização / Importação de estoque via Google Apps Script: ${confirmed.length} aparelhos confirmados.`,
         timestamp: new Date().toISOString(),
       });
     }
 
-    return count;
+    if (failedCount > 0) {
+      throw new Error(
+        `Importação parcial: ${confirmed.length} equipamento(s) foram salvos e ${failedCount} falharam. Revise e tente novamente.`
+      );
+    }
+
+    return confirmed.length;
   };
 
   // Neutral Initial Loading State (Verifying Auth Session)
@@ -1177,19 +1144,28 @@ export default function App() {
           {notificationError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar as notificações. Atualize a página para tentar novamente.</p>}
           {ticketError && <p role="alert" className="p-3 text-rose-500">Não foi possível carregar os chamados. Atualize a página para tentar novamente.</p>}
           {viewMode === 'list' && (
+            <>
+            <MyDeliveryTermsPanel
+              key={currentUser.email}
+              terms={deliveryTerms}
+              currentUser={currentUser}
+              brand={config.domainBrands?.[currentUser.corporateDomain]}
+              onSaveTerm={handleSaveDeliveryTerm}
+            />
             <TicketList
               tickets={tickets}
               currentUser={currentUser}
-              onSelectTicket={(ticket) => setSelectedTicket(ticket)}
+              onSelectTicket={(ticket) => setSelectedTicketId(ticket.id)}
               onOpenNewTicket={() => setIsNewTicketOpen(true)}
             />
+            </>
           )}
 
           {viewMode === 'kanban' && (
             <TicketKanban
               tickets={tickets}
               currentUser={currentUser}
-              onSelectTicket={(ticket) => setSelectedTicket(ticket)}
+              onSelectTicket={(ticket) => setSelectedTicketId(ticket.id)}
               onUpdateStatus={handleUpdateStatus}
             />
           )}
@@ -1204,6 +1180,7 @@ export default function App() {
                 equipments={equipments}
                 movements={movements}
                 deliveryTerms={deliveryTerms}
+                brand={config.domainBrands?.[currentUser.corporateDomain]}
                 sheetSync={sheetSync}
                 gasConfig={gasConfig}
                 currentUser={currentUser}
@@ -1230,7 +1207,7 @@ export default function App() {
           ticket={selectedTicket}
           comments={currentComments}
           currentUser={currentUser}
-          onClose={() => setSelectedTicket(null)}
+          onClose={() => setSelectedTicketId(null)}
           onAddComment={handleAddComment}
           onUpdateStatus={handleUpdateStatus}
           onUpdatePriority={handleUpdatePriority}

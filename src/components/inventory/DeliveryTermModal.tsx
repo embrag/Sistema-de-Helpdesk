@@ -1,12 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   FileText,
   X,
   Printer,
   CheckCircle2,
   Clock,
-  Send,
-  Copy,
   Check,
   ExternalLink,
   ShieldCheck,
@@ -16,7 +14,11 @@ import {
 } from 'lucide-react';
 import { DeliveryTerm, Equipment, UserProfile } from '../../types';
 
+import type { TenantBrand } from '../../lib/tenants';
+import { termBrand, initialDeclaration, termProtocol, termStatusLabel, validRecipient } from '../../features/terms/identity';
+
 interface DeliveryTermModalProps {
+  brand?: TenantBrand;
   isOpen: boolean;
   onClose: () => void;
   term?: DeliveryTerm | null;
@@ -28,7 +30,7 @@ interface DeliveryTermModalProps {
 const COMMON_ACCESSORIES = [
   'Carregador original com cabo de alimentação',
   'Mouse óptico corporativo',
-  'Mochila corporativa antifurto Embrag',
+  'Mochila corporativa antifurto',
   'Capa de proteção acolchoada',
   'Adaptador USB-C / HDMI / Ethernet',
   'Headset corporativo com microfone',
@@ -36,26 +38,30 @@ const COMMON_ACCESSORIES = [
   'Película de proteção de tela aplicada',
 ];
 
-const DEFAULT_DECLARATION = `Declaro ter recebido da EMBRAG o equipamento tecnológico discriminado neste termo, em perfeitas condições de uso, funcionamento e conservação física, juntamente com todos os seus acessórios relacionados.
-
-Comprometo-me a:
-1. Utilizar o referido equipamento e seus softwares estritamente para o desempenho de minhas atividades profissionais na EMBRAG, observando a Política de Segurança da Informação e LGPD.
-2. Zelar pela guarda, integridade física e segurança do equipamento, mantendo-o protegido contra quedas, líquidos, temperaturas excessivas ou furto/roubo.
-3. Comunicar imediatamente à equipe de Tecnologia da Informação (TI) qualquer extravio, dano, avaria ou anomalia técnica, acompanhado de Boletim de Ocorrência policial em caso de furto ou roubo.
-4. Restituir o equipamento e seus acessórios de imediato à EMBRAG nas mesmas condições em que os recebi (ressalvado o desgaste natural do uso) em caso de substituição, transferência de setor ou rescisão contratual.`;
-
 export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
   isOpen,
   onClose,
   term,
-  equipment,
+  equipment: currentEquipment,
+  brand,
   currentUser,
   onSaveTerm,
 }) => {
-  if (!isOpen) return null;
-
-  // Initialize form state
-  const isExisting = !!term;
+  const domain = currentUser.corporateDomain;
+  const equipment = term ? null : currentEquipment;
+  const issuer = termBrand(domain, brand, term);
+  const light = issuer.logoUrlLight || issuer.logoUrl || issuer.logoUrlDark;
+  const dark = issuer.logoUrlDark || issuer.logoUrl || light;
+  const [declaration, setDeclaration] = useState(() => initialDeclaration(domain, term));
+  const [createdAt] = useState(() => term?.createdAt ?? new Date().toISOString());
+  const [id] = useState(() => term?.id ?? 'term-' + crypto.randomUUID());
+  const protocol = term?.protocol ?? termProtocol(domain, new Date(createdAt).getFullYear(), id.slice(5));
+  const version = term?.declarationText ? term.declarationVersion :
+    !term && domain === 'embrag.com.br' ? '2.4' : 'personalizada';
+  const locked = !!term?.sourcePdfId || !!term?.signatureDataUrl || (!!term && term.status !== 'pendente');
+  const canEdit = !locked && currentUser.role === 'admin';
+  const canSign = !!term && !locked && term.status === 'pendente' &&
+    term.recipientEmail?.toLowerCase() === currentUser.email.toLowerCase();
 
   const [recipientName, setRecipientName] = useState(
     term?.recipientName || equipment?.assignedTo?.assignedToName || ''
@@ -68,17 +74,14 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
     term?.recipientDepartment || equipment?.department || ''
   );
   const [branch, setBranch] = useState(
-    term?.branch || equipment?.branch || 'Matriz - São Paulo'
+    term?.branch || equipment?.branch || ''
   );
   const [selectedAccessories, setSelectedAccessories] = useState<string[]>(
-    term?.accessories || [
-      'Carregador original com cabo de alimentação',
-      'Mochila corporativa antifurto Embrag',
-    ]
+    term?.accessories ?? []
   );
   const [customAccessory, setCustomAccessory] = useState('');
   const [conditionNotes, setConditionNotes] = useState(
-    term?.conditionNotes || 'Equipamento conferido em perfeito estado de funcionamento e conservação.'
+    term?.conditionNotes || ''
   );
 
   // Digital Signature state
@@ -86,22 +89,22 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
     term?.signatureDataUrl || null
   );
   const [isSigningMode, setIsSigningMode] = useState(false);
-  const [isCopied, setIsCopied] = useState(false);
+  const [hasSignatureStroke, setHasSignatureStroke] = useState(false);
+
   const [isSaving, setIsSaving] = useState(false);
 
   // Canvas for digital drawing
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
 
-  // Protocol number
-  const protocol =
-    term?.protocol ||
-    `EMB-TRM-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
   const appsScriptBaseUrl =
     'https://script.google.com/a/macros/embrag.com.br/s/AKfycbx4sMrOZdtblAwyp3HJ9Wtz4msDQvnBJy31qZvCpKl102AbvA3U-AVdctmmn-Hnv1Kp-A/exec';
 
-  const isSigned = term?.status === 'assinado' || !!signatureData;
+  const isSigned = term?.status === 'assinado';
+  const isCancelled = term?.status === 'cancelado';
+  const readOnly = !canEdit || !!signatureData || isSigningMode || isSaving;
+  const ready = !!recipientName.trim() && validRecipient(recipientEmail, domain) && !!declaration.trim();
+  if (!isOpen) return null;
 
   // Toggle accessory
   const toggleAccessory = (item: string) => {
@@ -151,15 +154,13 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
     ctx.strokeStyle = '#0f172a'; // dark ink
     ctx.lineTo(clientX - rect.left, clientY - rect.top);
     ctx.stroke();
+    setHasSignatureStroke(true);
   };
 
   const stopDrawing = () => {
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
-    const canvas = canvasRef.current;
-    if (canvas) {
-      setSignatureData(canvas.toDataURL('image/png'));
-    }
+
   };
 
   const clearSignature = () => {
@@ -170,14 +171,15 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
     }
+    setHasSignatureStroke(false);
     setSignatureData(null);
   };
 
-  const handleCopyLink = () => {
-    const shareUrl = `${window.location.origin}/?termo=${protocol}&protocolo=${encodeURIComponent(protocol)}`;
-    navigator.clipboard.writeText(shareUrl);
-    setIsCopied(true);
-    setTimeout(() => setIsCopied(false), 2500);
+  const confirmSignature = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !hasSignatureStroke || !canSign) return;
+    setSignatureData(canvas.toDataURL('image/png'));
+    setIsSigningMode(false);
   };
 
   const handlePrint = () => {
@@ -185,47 +187,42 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
   };
 
   const handleSave = async (markAsSigned: boolean) => {
-    if (!recipientName.trim()) {
-      alert('Por favor, informe o nome do colaborador recebedor.');
-      return;
-    }
+    if (locked || isSaving || !ready || isSigningMode || markAsSigned !== !!signatureData) return;
+    if (!term && !equipment) return;
+    if (markAsSigned && (!canSign || !signatureData)) return;
+    if (!markAsSigned && !canEdit) return;
 
     setIsSaving(true);
     try {
       const updatedTerm: DeliveryTerm = {
-        id: term?.id || `term-${Date.now()}`,
-        protocol,
-        equipmentId: equipment?.id || term?.equipmentId || 'eqp-unknown',
-        equipmentCode: equipment?.internalCode || term?.equipmentCode || 'EQP-000',
-        equipmentName: equipment?.name || term?.equipmentName || 'Equipamento TI',
-        brand: equipment?.brand || term?.brand || '',
-        model: equipment?.model || term?.model || '',
-        serialNumber: equipment?.serialNumber || term?.serialNumber || '',
-        assetTag: equipment?.assetTag || term?.assetTag || '',
-        category: equipment?.category || term?.category || 'notebook',
-        condition: equipment?.condition || term?.condition || 'excelente',
+        ...(term ?? {
+          equipmentId: equipment!.id, equipmentCode: equipment!.internalCode,
+          equipmentName: equipment!.name, brand: equipment!.brand, model: equipment!.model,
+          serialNumber: equipment!.serialNumber, assetTag: equipment!.assetTag,
+          category: equipment!.category, condition: equipment!.condition,
+          createdAt, createdByUid: currentUser.uid, createdByName: currentUser.name,
+          createdByEmail: currentUser.email, tenantDomain: domain,
+          ...(domain === 'embrag.com.br' ? { externalScriptUrl: appsScriptBaseUrl + '#estoque' } : {}),
+        }),
+        id, protocol,
         recipientName: recipientName.trim(),
-        recipientEmail: recipientEmail.trim(),
+        recipientEmail: recipientEmail.trim().toLowerCase(),
         recipientRole: recipientRole.trim(),
         recipientDepartment: recipientDepartment.trim(),
         branch,
         accessories: selectedAccessories,
         conditionNotes,
-        declarationVersion: '2.4',
-        declarationText: DEFAULT_DECLARATION,
-        status: markAsSigned || signatureData ? 'assinado' : 'pendente',
-        signedAt: markAsSigned || signatureData ? (term?.signedAt || new Date().toISOString()) : undefined,
-        signatureDataUrl: signatureData || term?.signatureDataUrl,
-        signerName: recipientName.trim(),
-        signerIpOrLocation: 'Ambiente Corporativo Embrag TI',
-        createdAt: term?.createdAt || new Date().toISOString(),
-        createdByUid: term?.createdByUid || currentUser.uid,
-        createdByName: term?.createdByName || currentUser.name,
-        createdByEmail: term?.createdByEmail || currentUser.email,
-        externalScriptUrl: currentUser.corporateDomain === 'embrag.com.br' ? appsScriptBaseUrl + '#estoque' : undefined,
+        issuerBrand: issuer,
+        declarationVersion: version,
+        declarationText: declaration,
+        status: 'pendente',
       };
-
-      await onSaveTerm(updatedTerm);
+      const saved = canEdit ? updatedTerm : term!;
+      if (markAsSigned) {
+        await onSaveTerm({ ...saved, status: 'assinado', signedAt: new Date().toISOString(),
+            signatureDataUrl: signatureData!, signerEmail: currentUser.email.toLowerCase(),
+            signerName: currentUser.name });
+      } else await onSaveTerm(updatedTerm);
       onClose();
     } catch (e) {
       console.error('Erro ao salvar termo:', e);
@@ -255,11 +252,15 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                 </span>
                 {isSigned ? (
                   <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Assinado
+                    <CheckCircle2 className="w-3.5 h-3.5" /> {termStatusLabel(term?.status ?? 'pendente')}
+                  </span>
+                ) : isCancelled ? (
+                  <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-400 border border-rose-300 dark:border-rose-800">
+                    <X className="w-3.5 h-3.5" /> {termStatusLabel(term?.status ?? 'pendente')}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-400 border border-amber-300 dark:border-amber-800">
-                    <Clock className="w-3.5 h-3.5" /> Pendente de Assinatura
+                    <Clock className="w-3.5 h-3.5" /> {termStatusLabel(term?.status ?? 'pendente')}
                   </span>
                 )}
               </div>
@@ -278,14 +279,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
             >
               <Printer className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="p-2 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              title="Copiar link para o colaborador assinar"
-            >
-              {isCopied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-            </button>
+
             {currentUser.corporateDomain === 'embrag.com.br' && <a
               href={`${appsScriptBaseUrl}#estoque`}
               target="_blank"
@@ -311,19 +305,31 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
           {/* Document Header with Embrag Identity */}
           <div className="flex items-start justify-between border-b-2 border-slate-900 dark:border-slate-700 pb-5 print:border-black">
             <div className="flex items-center gap-4">
-              <img
-                src="/assets/embrag-logo-light.png"
-                alt="Logo Embrag"
-                className="h-12 w-auto object-contain dark:hidden print:block"
-              />
-              <img
-                src="/assets/embrag-logo-dark.png"
-                alt="Logo Embrag"
-                className="h-12 w-auto object-contain hidden dark:block print:hidden"
-              />
+              {(light || dark) ? (
+                <>
+                  {light && (
+                    <img
+                      src={light}
+                      alt={`Logo ${issuer.name}`}
+                      className="h-12 w-auto object-contain dark:hidden print:block"
+                    />
+                  )}
+                  {dark && (
+                    <img
+                      src={dark}
+                      alt={`Logo ${issuer.name}`}
+                      className="h-12 w-auto object-contain hidden dark:block print:hidden"
+                    />
+                  )}
+                </>
+              ) : (
+                <span className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200 print:text-black">
+                  {issuer.name}
+                </span>
+              )}
               <div>
                 <h1 className="text-lg font-black uppercase tracking-wider text-slate-900 dark:text-white print:text-black">
-                  EMBRAG • TECNOLOGIA DA INFORMAÇÃO
+                  {issuer.name.toUpperCase()} • TECNOLOGIA DA INFORMAÇÃO
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-mono print:text-gray-600">
                   DEPARTAMENTO DE GESTÃO DE ATIVOS E CUSTÓDIA
@@ -336,7 +342,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                 {protocol}
               </span>
               <span className="text-[11px] text-slate-500 font-mono block">
-                Versão do Termo: 2.4
+                Versão do Termo: {version}
               </span>
               <span className="text-[11px] text-slate-500 font-mono block">
                 Emissão: {new Date().toLocaleDateString('pt-BR')}
@@ -423,7 +429,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                   value={recipientName}
                   onChange={(e) => setRecipientName(e.target.value)}
                   placeholder="Nome do colaborador"
-                  disabled={isSigned}
+                  disabled={readOnly}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium focus:ring-1 focus:ring-indigo-500 disabled:opacity-75 print:border-none print:p-0 print:font-bold"
                 />
               </div>
@@ -434,7 +440,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                   value={recipientEmail}
                   onChange={(e) => setRecipientEmail(e.target.value)}
                   placeholder="colaborador@embrag.com.br"
-                  disabled={isSigned}
+                  disabled={readOnly}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:ring-1 focus:ring-indigo-500 disabled:opacity-75 print:border-none print:p-0"
                 />
               </div>
@@ -445,7 +451,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                   value={recipientRole}
                   onChange={(e) => setRecipientRole(e.target.value)}
                   placeholder="Ex: Analista de Operações"
-                  disabled={isSigned}
+                  disabled={readOnly}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:ring-1 focus:ring-indigo-500 disabled:opacity-75 print:border-none print:p-0"
                 />
               </div>
@@ -456,7 +462,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                   value={recipientDepartment}
                   onChange={(e) => setRecipientDepartment(e.target.value)}
                   placeholder="Ex: Financeiro"
-                  disabled={isSigned}
+                  disabled={readOnly}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:ring-1 focus:ring-indigo-500 disabled:opacity-75 print:border-none print:p-0"
                 />
               </div>
@@ -493,7 +499,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                     type="checkbox"
                     checked={selectedAccessories.includes(item)}
                     onChange={() => toggleAccessory(item)}
-                    disabled={isSigned}
+                    disabled={readOnly}
                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   />
                   <span>{item}</span>
@@ -501,7 +507,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
               ))}
             </div>
 
-            {!isSigned && (
+            {canEdit && (
               <div className="mt-3 flex gap-2 print:hidden">
                 <input
                   type="text"
@@ -509,11 +515,13 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                   onChange={(e) => setCustomAccessory(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addCustomAccessory())}
                   placeholder="Adicionar outro item/acessório específico..."
+                  disabled={readOnly}
                   className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:ring-1 focus:ring-indigo-500"
                 />
                 <button
                   type="button"
                   onClick={addCustomAccessory}
+                  disabled={readOnly}
                   className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold rounded-lg text-slate-700 dark:text-slate-300 transition-colors"
                 >
                   Adicionar
@@ -528,9 +536,21 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
               <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 print:text-black" />
               <span>Declaração de Responsabilidade e Termos de Uso Corporativo</span>
             </div>
-            <p className="whitespace-pre-line text-[11.5px] font-sans">
-              {DEFAULT_DECLARATION}
-            </p>
+            {canEdit ? (
+              <textarea
+                value={declaration}
+                onChange={(event) => setDeclaration(event.target.value)}
+                disabled={readOnly}
+                rows={7}
+                aria-label="Declaração de responsabilidade"
+                placeholder="Informe a declaração de responsabilidade desta empresa."
+                className="w-full rounded-lg border border-slate-300 bg-white p-2 text-[11.5px] font-sans dark:border-slate-700 dark:bg-slate-900"
+              />
+            ) : (
+              <p className="whitespace-pre-line text-[11.5px] font-sans">
+                {declaration || 'A declaração de responsabilidade desta empresa ainda não foi configurada.'}
+              </p>
+            )}
           </div>
 
           {/* Section 5: Signatures Area */}
@@ -544,7 +564,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                     <span className="font-semibold text-slate-800 dark:text-slate-200 block">
                       {term?.createdByName || currentUser.name}
                     </span>
-                    <span>TI Embrag • Matrícula TI</span>
+                    <span>TI {issuer.name}</span>
                   </div>
                 </div>
                 <span className="font-bold uppercase tracking-wider block text-slate-900 dark:text-white print:text-black">
@@ -583,7 +603,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                   ) : (
                     <div className="text-slate-400 dark:text-slate-500 text-[11px] italic flex items-center gap-1.5">
                       <PenTool className="w-3.5 h-3.5" />
-                      <span>{isSigned ? 'Assinado eletronicamente' : 'Aguardando assinatura'}</span>
+                      <span>{isSigned ? 'Assinado eletronicamente' : isCancelled ? 'Termo cancelado' : 'Aguardando assinatura'}</span>
                     </div>
                   )}
                 </div>
@@ -602,12 +622,14 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                 <div className="text-[10px] text-slate-500 font-mono">
                   {isSigned
                     ? `Assinado digitalmente em: ${new Date(term?.signedAt || Date.now()).toLocaleString('pt-BR')}`
-                    : 'Assinatura por certificado interno / desenho digital'}
+                    : isCancelled
+                      ? 'Termo cancelado; assinatura não necessária'
+                      : 'Assinatura por certificado interno / desenho digital'}
                 </div>
 
                 {/* Signing Controls (Hidden in Print) */}
                 <div className="pt-2 flex justify-center gap-2 print:hidden">
-                  {!signatureData && !isSigningMode && (
+                  {canSign && !signatureData && !isSigningMode && (
                     <button
                       type="button"
                       onClick={() => setIsSigningMode(true)}
@@ -616,7 +638,7 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                       <PenTool className="w-3 h-3" /> Assinar na Tela Agora
                     </button>
                   )}
-                  {isSigningMode && (
+                  {canSign && isSigningMode && (
                     <>
                       <button
                         type="button"
@@ -627,14 +649,15 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setIsSigningMode(false)}
+                        onClick={confirmSignature}
+                        disabled={!hasSignatureStroke}
                         className="inline-flex items-center gap-1 text-[11px] px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium transition-colors"
                       >
                         <Check className="w-3 h-3" /> Confirmar Assinatura
                       </button>
                     </>
                   )}
-                  {signatureData && (
+                  {canSign && signatureData && (
                     <button
                       type="button"
                       onClick={clearSignature}
@@ -666,23 +689,27 @@ export const DeliveryTermModal: React.FC<DeliveryTermModalProps> = ({
             >
               Fechar
             </button>
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => handleSave(false)}
-              className="px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors"
-            >
-              Salvar como Pendente
-            </button>
-            <button
-              type="button"
-              disabled={isSaving || !recipientName.trim()}
-              onClick={() => handleSave(true)}
-              className="inline-flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-600/20 transition-colors"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{signatureData ? 'Salvar Termo Assinado' : 'Confirmar e Assinar'}</span>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                disabled={isSaving || !ready || isSigningMode}
+                onClick={() => handleSave(false)}
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                Salvar como Pendente
+              </button>
+            )}
+            {canSign && (
+              <button
+                type="button"
+                disabled={isSaving || !ready || !signatureData || isSigningMode}
+                onClick={() => handleSave(true)}
+                className="inline-flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-600/20 transition-colors"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Confirmar e Assinar</span>
+              </button>
+            )}
           </div>
         </div>
 

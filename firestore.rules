@@ -40,6 +40,13 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
+    function myName() {
+      let tokenName = request.auth.token.get('name', '');
+      return tokenName is string && tokenName.size() > 0
+        ? tokenName
+        : myEmail().split('@')[0];
+    }
+
     function myDomain() {
       return myEmail().split('@')[1];
     }
@@ -84,6 +91,24 @@ service cloud.firestore {
 
     function keepingTenant() {
       return request.resource.data.tenantDomain == resource.data.tenantDomain;
+    }
+
+    function hasNoSignatureFields(data) {
+      return !data.keys().hasAny([
+        'signedAt', 'signatureDataUrl', 'signerEmail', 'signerName', 'signerIpOrLocation'
+      ]);
+    }
+
+    function hasValidSignature(data) {
+      return data.keys().hasAll(['signedAt', 'signatureDataUrl', 'signerEmail', 'signerName'])
+        && data.signedAt is string
+        && data.signedAt.size() > 0
+        && data.signatureDataUrl is string
+        && data.signatureDataUrl.size() <= 600000
+        && data.signatureDataUrl.matches('^data:image/png;base64,[A-Za-z0-9+/]+={0,2}$')
+        && data.signerEmail == myEmail()
+        && data.signerName is string
+        && data.signerName == myName();
     }
 
     // ---------- papéis ----------
@@ -234,16 +259,24 @@ service cloud.firestore {
       // Staff lê todos da empresa; destinatário lê o próprio termo
       allow read: if sameTenant(resource.data)
         && (isStaff() || resource.data.recipientEmail == myEmail());
-      allow create: if creatingInMyTenant() && isAdmin();
-      // Admin atualiza; destinatário só assina (campos da assinatura)
+      allow create: if creatingInMyTenant() && isAdmin()
+        && request.resource.data.status == 'pendente'
+        && hasNoSignatureFields(request.resource.data);
+      // Admin gerencia termos pendentes; só o destinatário registra a assinatura.
       allow update: if sameTenant(resource.data) && keepingTenant()
-        && (isAdmin()
+        && ((isAdmin()
+            && resource.data.status != 'assinado'
+            && request.resource.data.status != 'assinado'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                 'signedAt', 'signatureDataUrl', 'signerEmail', 'signerName', 'signerIpOrLocation'
+               ]))
           || (resource.data.recipientEmail == myEmail()
               && resource.data.status == 'pendente'
               && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['status', 'signedAt', 'signatureDataUrl',
+                   .hasOnly(['status', 'signedAt', 'signatureDataUrl', 'signerEmail',
                              'signerName', 'signerIpOrLocation'])
-              && request.resource.data.status == 'assinado'));
+              && request.resource.data.status == 'assinado'
+              && hasValidSignature(request.resource.data)));
       allow delete: if false;
     }
 

@@ -8,6 +8,17 @@ coverage/
 .env*
 !.env.example
 *.local
+.firebase/
+.runtimeconfig.json
+secrets/
+*.pem
+*.p12
+*.pfx
+*.key
+*service-account*.json
+*serviceaccount*.json
+*serviceAccount*.json
+*firebase-adminsdk*.json
 .aistudio/
 .cache/
 .agents/

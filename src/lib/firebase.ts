@@ -304,15 +304,42 @@ export function subscribeToCloudTickets(
   );
 }
 
-/**
- * Save / Update ticket in Cloud Firestore
- */
-export async function saveCloudTicket(ticket: Ticket): Promise<void> {
-  try {
-    await setDoc(doc(db, 'tickets', ticket.id), withTenant(ticket, ticket.requesterEmail?.split('@')[1]));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `tickets/${ticket.id}`);
+// createDocument rejeita IDs existentes sem exigir leitura de um documento ausente.
+export async function createCloudTicket(ticket: Ticket): Promise<void> {
+  const user = auth.currentUser;
+  const tenant = currentTenantDomain();
+  if (!user || !tenant || user.uid !== ticket.requesterUid ||
+      user.email?.toLowerCase() !== ticket.requesterEmail ||
+      (ticket.tenantDomain && ticket.tenantDomain !== tenant)) {
+    throw new Error('Solicitante ou empresa divergente. Entre novamente.');
   }
+  if (!ticket.id || ticket.id.includes('/')) throw new Error('Identificador de chamado inválido.');
+  function encode(value: unknown): object {
+    if (value === null) return { nullValue: null };
+    if (typeof value === 'string') return { stringValue: value };
+    if (typeof value === 'boolean') return { booleanValue: value };
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+    }
+    if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
+    if (typeof value === 'object') return { mapValue: { fields: fields(value) } };
+    throw new Error('Campo inválido no chamado.');
+  }
+  function fields(value: object): object {
+    return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)
+      .map(([key, v]) => [key, encode(v)]));
+  }
+  const root = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}`;
+  const [token, headers] = await Promise.all([user.getIdToken(), firestoreAppCheckHeaders()]);
+  if (auth.currentUser?.uid !== user.uid) throw new Error('A sessão mudou. Entre novamente.');
+  const response = await fetch(root + '/documents/tickets?documentId=' + encodeURIComponent(ticket.id), {
+    method: 'POST',
+    headers: { ...headers, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: fields({ ...ticket, tenantDomain: tenant }) }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (response.status === 409) throw new Error('Chamado já registrado. Atualize a fila.');
+  if (!response.ok) throw new Error('Falha ao registrar chamado (' + response.status + ').');
 }
 
 /**

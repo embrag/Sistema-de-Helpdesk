@@ -8,9 +8,9 @@ const projectId='demo-helpdesk';
 const clients=[];
 const run=Date.now().toString();
 const E='embrag.com.br', A='asbras.org.br';
-function client(email,verified=true) {
+function client(email,verified=true,name=email.split('@')[0]) {
   const db=getFirestore(initializeApp({projectId},String(clients.length)));
-  connectFirestoreEmulator(db,'127.0.0.1',8193,{mockUserToken:{sub:email,email,email_verified:verified}});
+  connectFirestoreEmulator(db,'127.0.0.1',8193,{mockUserToken:{sub:email,email,email_verified:verified,name}});
   clients.push(db);
   return db;
 }
@@ -70,10 +70,40 @@ try {
     await denied(read(foreign,internal));
     const term='delivery_terms/'+id;
     await write(admin,term,{tenantDomain:E,recipientEmail:email,status:'pendente'});
+    const forgedSignature={
+      status:'assinado',
+      signedAt:new Date().toISOString(),
+      signatureDataUrl:'data:image/png;base64,ZmFrZQ==',
+      signerEmail:email,
+      signerName:'Admin impostor',
+    };
+    await denied(updateDoc(doc(admin,term),forgedSignature));
+    await denied(updateDoc(doc(admin,term),{signatureDataUrl:forgedSignature.signatureDataUrl}));
+    await denied(write(admin,'delivery_terms/'+id+'-forged',{
+      tenantDomain:E,recipientEmail:email,...forgedSignature,
+    }));
     await read(user,term);
     await denied(read(other,term));
     await denied(read(foreign,term));
-    await updateDoc(doc(user,term),{status:'assinado',signedAt:new Date().toISOString(),signerName:'Teste'});
+    await denied(updateDoc(doc(user,term),{
+      ...forgedSignature,
+      signatureDataUrl:'data:text/html;base64,PGh0bWw+',
+    }));
+    await denied(updateDoc(doc(user,term),{
+      ...forgedSignature,
+      signerEmail:'other@'+E,
+    }));
+    await denied(updateDoc(doc(user,term),{
+      ...forgedSignature,
+      signerName:'Admin impostor',
+    }));
+    await updateDoc(doc(user,term),{
+      status:'assinado',
+      signedAt:new Date().toISOString(),
+      signatureDataUrl:'data:image/png;base64,dGVzdGU=',
+      signerEmail:email,
+      signerName:email.split('@')[0],
+    });
     await denied(updateDoc(doc(user,term),{status:'pendente'}));
     const log='audit_logs/'+id;
     await write(agent,log,{tenantDomain:E,performedByEmail:agentEmail});
