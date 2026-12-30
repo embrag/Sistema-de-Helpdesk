@@ -59,7 +59,7 @@ interface TechInventoryViewProps {
   gasConfig?: GoogleAppsScriptSyncConfig;
   currentUser: UserProfile;
   onSaveEquipment: (equipment: Equipment, isNew: boolean) => Promise<void>;
-  onSaveMovement: (movement: EquipmentMovement, updatedEquipment: Equipment) => Promise<void>;
+  onSaveMovement: (movement: EquipmentMovement, updatedEquipment: Equipment, expected: Equipment) => Promise<void>;
   onUpdateEquipmentPhotos: (equipmentId: string, newPhotos: string[]) => Promise<void>;
   onSaveDeliveryTerm?: (term: DeliveryTerm) => Promise<void> | void;
   onSaveGasConfig?: (config: GoogleAppsScriptSyncConfig) => void;

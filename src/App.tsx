@@ -24,11 +24,12 @@ import {
   subscribeToEquipment,
   saveCloudEquipment,
   subscribeToEquipmentMovements,
-  saveCloudEquipmentMovement,
+  saveCloudMovementAtomic,
   subscribeToDeliveryTerms,
   saveCloudDeliveryTerm,
 } from './lib/firebase';
 import {
+  AuditLogEntry,
   CorporateConfig,
   HelpdeskNotification,
   Ticket,
@@ -410,26 +411,18 @@ export default function App() {
       return;
     }
 
-    const isStaff = currentUser?.role === 'admin' || currentUser?.role === 'agent';
-    const localComments = getStoredComments(selectedTicket.id).filter(
-      (c) => isStaff || !c.isInternalNote
-    );
-    setCurrentComments(localComments);
-
-    const unsubscribe = subscribeToCloudComments(
+    if (import.meta.env.DEV && !auth.currentUser) {
+      const isStaff = currentUser?.role === 'admin' || currentUser?.role === 'agent';
+      setCurrentComments(getStoredComments(selectedTicket.id).filter(c => isStaff || !c.isInternalNote));
+      return;
+    }
+    setCurrentComments([]);
+    return subscribeToCloudComments(
       selectedTicket.id,
       currentUser?.role || 'user',
-      (cloudComments) => {
-        if (cloudComments.length > 0) {
-          setCurrentComments(cloudComments);
-        }
-      }
+      setCurrentComments
     );
-
-    return () => {
-      if (unsubscribe) unsubscribe();
-    };
-  }, [selectedTicket?.id, currentUser?.role]);
+  }, [selectedTicket?.id, currentUser?.role, currentUser?.uid]);
 
   const handleLogout = async () => {
     try {
@@ -727,11 +720,11 @@ export default function App() {
 
   // 5. Add Comment Action
   const handleAddComment = async (content: string, isInternal: boolean) => {
-    if (!selectedTicket || !currentUser) return;
+    if (!selectedTicket || !currentUser) return false;
 
     const newComment: TicketComment = {
       tenantDomain: currentUser.corporateDomain,
-      id: `com-${Date.now()}`,
+      id: `com-${crypto.randomUUID()}`,
       ticketId: selectedTicket.id,
       authorUid: currentUser.uid,
       authorName: currentUser.name,
@@ -743,37 +736,29 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
-    addStoredComment(newComment);
-    setCurrentComments((prev) => [...prev, newComment]);
-
-    // Check if this is the first staff response
-    const isStaff = currentUser.role === 'admin' || currentUser.role === 'agent';
-    const isFirstStaffPublicResponse = isStaff && !isInternal && !selectedTicket.firstResponseAt;
-
-    const updatedTickets = tickets.map((t) => {
-      if (t.id === selectedTicket.id) {
-        return {
-          ...t,
-          commentsCount: (t.commentsCount || 0) + 1,
-          firstResponseAt: isFirstStaffPublicResponse ? newComment.createdAt : t.firstResponseAt,
-          updatedAt: new Date().toISOString(),
-        };
-      }
-      return t;
-    });
-
-    setTickets(updatedTickets);
-    if (import.meta.env.DEV && !auth.currentUser) saveStoredTickets(updatedTickets);
-    const refreshed = updatedTickets.find((t) => t.id === selectedTicket.id);
-    if (refreshed) {
+    let refreshed: Ticket;
+    if (import.meta.env.DEV && !auth.currentUser) {
+      const publicStaffReply = currentUser.role !== 'user' && !isInternal;
+      refreshed = {
+        ...selectedTicket,
+        commentsCount: (selectedTicket.commentsCount || 0) + 1,
+        firstResponseAt: selectedTicket.firstResponseAt || (publicStaffReply ? newComment.createdAt : undefined),
+        updatedAt: newComment.createdAt,
+      };
+      addStoredComment(newComment);
+      setCurrentComments(prev => [...prev, newComment]);
+      const updated = tickets.map(t => t.id === refreshed.id ? refreshed : t);
+      setTickets(updated);
+      saveStoredTickets(updated);
       setSelectedTicket(refreshed);
-    }
-
-    try {
-      await addCloudComment(newComment, refreshed?.commentsCount || 1, selectedTicket);
-    } catch (error) {
-      logger.warn('Falha ao salvar resposta', { error: String(error) });
-      return;
+      return true;
+    } else {
+      try {
+        refreshed = await addCloudComment(newComment);
+      } catch {
+        logger.warn('Falha ao salvar resposta');
+        return false;
+      }
     }
 
     recordAuditLog({
@@ -791,7 +776,7 @@ export default function App() {
       timestamp: new Date().toISOString(),
     });
 
-    if (!isInternal && refreshed) {
+    if (!isInternal) {
       const notif = createNotification(
         'new_comment',
         refreshed,
@@ -801,6 +786,7 @@ export default function App() {
       );
       if (notif) deliverNotification(notif);
     }
+    return true;
   };
 
   const handleSaveConfig = async (newConfig: CorporateConfig) => {
@@ -891,49 +877,54 @@ export default function App() {
     }
   };
 
-  const handleSaveMovement = async (movement: EquipmentMovement, updatedEquipment: Equipment) => {
-    const tenantDomain = currentUser?.corporateDomain || movement.tenantDomain;
+  const handleSaveMovement = async (
+    movement: EquipmentMovement,
+    updatedEquipment: Equipment,
+    expected: Equipment
+  ) => {
+    if (currentUser?.role !== 'admin') throw new Error('Entre como administrador para movimentar o equipamento.');
+    const tenantDomain = currentUser.corporateDomain;
     movement = { ...movement, tenantDomain };
     updatedEquipment = { ...updatedEquipment, tenantDomain };
-    // 1. Update equipment state & storage
+    const audit: AuditLogEntry = {
+      id: `aud-${movement.id}`,
+      tenantDomain,
+      action: 'equipment_moved',
+      performedByUid: currentUser.uid,
+      performedByEmail: currentUser.email,
+      performedByName: currentUser.name,
+      performedByRole: currentUser.role,
+      details: `Movimentação de equipamento (${movement.type}): ${updatedEquipment.internalCode} - ${updatedEquipment.name}. Nova localização: ${movement.newLocation}. Novo status: ${movement.newStatus}`,
+      timestamp: movement.timestamp,
+      metadata: {
+        equipmentId: updatedEquipment.id,
+        type: movement.type,
+        newStatus: movement.newStatus,
+        assignedTo: movement.newAssignedTo,
+        location: movement.newLocation,
+      },
+    };
+
+    // As assinaturas do Firestore atualizam a lista e o cache em todas as abas.
+    if (!import.meta.env.DEV || auth.currentUser) {
+      await saveCloudMovementAtomic(updatedEquipment, movement, audit, expected);
+      return;
+    }
+
+    // Modo local de desenvolvimento sem sessão Firebase.
     const updatedEquipments = equipments.map((e) =>
       e.id === updatedEquipment.id ? updatedEquipment : e
     );
     setEquipments(updatedEquipments);
     saveStoredEquipment(updatedEquipments);
 
-    // 2. Update movements state & storage
     const updatedMovements = [movement, ...movements];
     setMovements(updatedMovements);
     saveStoredMovements(updatedMovements);
 
-    // 3. Cross-tab instant broadcast (<2ms)
     realtimeSync.broadcast({ type: 'EQUIPMENT_UPDATED', equipment: updatedEquipment });
     realtimeSync.broadcast({ type: 'EQUIPMENT_MOVEMENT_RECORDED', movement });
 
-    // 4. Cloud Firestore persistence
-    saveCloudEquipment(updatedEquipment).catch((e) => logger.warn('Sync cloud equipment', e));
-    saveCloudEquipmentMovement(movement).catch((e) => logger.warn('Sync cloud movement', e));
-
-    if (currentUser) {
-      recordAuditLog({
-        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        action: 'equipment_moved',
-        performedByUid: currentUser.uid,
-        performedByEmail: currentUser.email,
-        performedByName: currentUser.name,
-        performedByRole: currentUser.role,
-        details: `Movimentação de equipamento (${movement.type}): ${updatedEquipment.internalCode} - ${updatedEquipment.name}. Nova localização: ${movement.newLocation}. Novo status: ${movement.newStatus}`,
-        timestamp: new Date().toISOString(),
-        metadata: {
-          equipmentId: updatedEquipment.id,
-          type: movement.type,
-          newStatus: movement.newStatus,
-          assignedTo: movement.newAssignedTo,
-          location: movement.newLocation,
-        },
-      });
-    }
   };
 
   const handleUpdateEquipmentPhotos = async (equipmentId: string, newPhotos: string[]) => {
@@ -1235,6 +1226,7 @@ export default function App() {
       {/* Ticket Details Modal */}
       {selectedTicket && canViewTicket(currentUser, selectedTicket) && (
         <TicketDetailModal
+          key={selectedTicket.id}
           ticket={selectedTicket}
           comments={currentComments}
           currentUser={currentUser}

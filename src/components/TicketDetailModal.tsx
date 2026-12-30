@@ -30,7 +30,7 @@ interface TicketDetailModalProps {
   comments: TicketComment[];
   currentUser: UserProfile;
   onClose: () => void;
-  onAddComment: (content: string, isInternal: boolean) => void;
+  onAddComment: (content: string, isInternal: boolean) => Promise<boolean>;
   onUpdateStatus: (ticketId: string, status: TicketStatus) => void;
   onUpdatePriority: (ticketId: string, priority: TicketPriority) => void;
   onAssignToMe: (ticketId: string) => void;
@@ -50,20 +50,32 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   const [commentText, setCommentText] = useState('');
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [assigning, setAssigning] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendFailed, setSendFailed] = useState(false);
 
   const isStaff = currentUser.role === 'admin' || currentUser.role === 'agent';
 
   // Visible comments: if collaborator, filter out internal notes
   const visibleComments = comments.filter((c) => {
+    if (c.ticketId !== ticket.id) return false;
     if (!c.isInternalNote) return true;
     return isStaff;
   });
 
-  const handleSubmitComment = (e: React.FormEvent) => {
+  const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
-    onAddComment(commentText.trim(), isStaff ? isInternalNote : false);
-    setCommentText('');
+    if (sending || !commentText.trim()) return;
+    setSending(true);
+    setSendFailed(false);
+    try {
+      const saved = await onAddComment(commentText.trim(), isStaff && isInternalNote);
+      if (saved) setCommentText('');
+      else setSendFailed(true);
+    } catch {
+      setSendFailed(true);
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleAssignClick = async () => {
@@ -341,6 +353,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
 
               {/* Reply Box */}
               <form onSubmit={handleSubmitComment} className="mt-5 space-y-3">
+                <fieldset disabled={sending} className="min-w-0 space-y-3">
                 {isStaff && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
@@ -434,9 +447,15 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     }`}
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Enviar</span>
+                    <span>{sending ? 'Enviando…' : 'Enviar'}</span>
                   </button>
                 </div>
+                </fieldset>
+                {sendFailed && (
+                  <p role="alert" className="text-sm text-rose-500">
+                    Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.
+                  </p>
+                )}
               </form>
             </div>
           </div>

@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore,
+  increment,
   doc,
   getDoc,
   getDocFromServer,
@@ -433,46 +434,37 @@ export function subscribeToCloudComments(
   );
 }
 
-/**
- * Add comment to Cloud Firestore and update ticket comment counter
- */
-export async function addCloudComment(
-  comment: TicketComment,
-  newCount: number,
-  ticket?: Ticket
-): Promise<void> {
+/** Recalcula o contador e o primeiro atendimento em cada tentativa da transação. */
+export async function addCloudComment(comment: TicketComment): Promise<Ticket> {
+  const ticketRef = doc(db, 'tickets', comment.ticketId);
+  const commentRef = doc(ticketRef, 'comments', comment.id);
   try {
-    const tenantDomain =
-      comment.tenantDomain ||
-      (comment.authorEmail || '').split('@')[1]?.toLowerCase() ||
-      'embrag.com.br';
-    await setDoc(
-      doc(db, 'tickets', comment.ticketId, 'comments', comment.id),
-      { ...comment, tenantDomain }
-    );
-    const updatePayload: Record<string, any> = {
-      commentsCount: newCount,
-      updatedAt: new Date().toISOString(),
-    };
-
-    // First Response SLA: Only registered on public responses by IT staff
-    if (!comment.isInternalNote && (comment.authorRole === 'admin' || comment.authorRole === 'agent')) {
-      if (ticket && !ticket.firstResponseAt) {
-        updatePayload.firstResponseAt = new Date().toISOString();
+    return await runTransaction(db, async tx => {
+      const snapshot = await tx.get(ticketRef);
+      if (!snapshot.exists()) throw new Error('Chamado não encontrado.');
+      const ticket = snapshot.data() as Ticket;
+      const tenantDomain = currentTenantDomain();
+      if (!tenantDomain || ticket.tenantDomain !== tenantDomain ||
+          (comment.tenantDomain && comment.tenantDomain !== tenantDomain)) {
+        throw new Error('O chamado não pertence à empresa atual.');
       }
-    }
-
-    // Um comentário já persistido deve avisar o destinatário mesmo se o
-    // solicitante não puder atualizar o contador no estado atual do chamado.
-    await updateDoc(doc(db, 'tickets', comment.ticketId), updatePayload).catch(error =>
-      logger.warn('Comentário salvo sem atualizar o contador', { error: String(error) })
-    );
+      const staff = comment.authorRole === 'admin' || comment.authorRole === 'agent';
+      const patch = {
+        commentsCount: (ticket.commentsCount ?? 0) + 1,
+        lastCommentId: comment.id,
+        updatedAt: comment.createdAt,
+        ...(staff && !comment.isInternalNote && !ticket.firstResponseAt
+          ? { firstResponseAt: comment.createdAt }
+          : {}),
+      };
+      tx.set(commentRef, { ...comment, tenantDomain });
+      // O servidor calcula o incremento mesmo quando duas respostas chegam juntas.
+      tx.update(ticketRef, { ...patch, commentsCount: increment(1) });
+      return { ...ticket, ...patch };
+    });
   } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.WRITE,
-      `tickets/${comment.ticketId}/comments/${comment.id}`
-    );
+    logger.captureError(error, { operationType: OperationType.WRITE, path: commentRef.path });
+    throw error;
   }
 }
 
@@ -647,12 +639,41 @@ export function subscribeToEquipmentMovements(
 /**
  * Grava um registro imutável de movimentação no Cloud Firestore
  */
-export async function saveCloudEquipmentMovement(movement: EquipmentMovement): Promise<void> {
-  try {
-    await setDoc(doc(db, 'inventory_movements', movement.id), withTenant(movement));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `inventory_movements/${movement.id}`);
+export async function saveCloudMovementAtomic(
+  equipment: Equipment,
+  movement: EquipmentMovement,
+  audit: AuditLogEntry,
+  expected: Equipment
+): Promise<void> {
+  const tenantDomain = currentTenantDomain();
+  const actor = auth.currentUser;
+  if (!actor || !tenantDomain || expected.tenantDomain !== tenantDomain ||
+      [equipment, movement, audit].some(item => item.tenantDomain && item.tenantDomain !== tenantDomain) ||
+      [movement, audit].some(item => item.performedByUid !== actor.uid ||
+        item.performedByEmail !== actor.email?.toLowerCase())) {
+    throw new Error('Sessão ou empresa divergente. Entre novamente.');
   }
+  if (movement.equipmentId !== expected.id || equipment.id !== expected.id ||
+      movement.previousStatus !== expected.status || movement.newStatus !== equipment.status ||
+      movement.newLocation !== equipment.location) {
+    throw new Error('Movimentação divergente. Reabra o equipamento e tente novamente.');
+  }
+
+  // A sincronização da planilha pode mudar campos sem alterar updatedAt.
+  const canonical = (value: unknown) => JSON.stringify(value, (_, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+  const original = canonical(expected);
+  const ref = doc(db, 'inventory', expected.id);
+  await runTransaction(db, async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists() || canonical(snapshot.data()) !== original) {
+      throw new Error('O equipamento foi alterado. Reabra a movimentação para usar os dados atuais.');
+    }
+    tx.set(ref, { ...equipment, tenantDomain });
+    tx.set(doc(db, 'inventory_movements', movement.id), { ...movement, tenantDomain });
+    tx.set(doc(db, 'audit_logs', audit.id), { ...audit, tenantDomain });
+  });
 }
 
 /**
