@@ -43,6 +43,7 @@ import {
   getConditionBadgeClasses,
   getCategoryIcon,
 } from './inventoryUtils';
+import type { TenantBrand } from '../../lib/tenants';
 import { EquipmentCard } from './EquipmentCard';
 import { EquipmentFormModal } from './EquipmentFormModal';
 import { EquipmentMovementModal } from './EquipmentMovementModal';
@@ -55,11 +56,12 @@ interface TechInventoryViewProps {
   equipments: Equipment[];
   movements: EquipmentMovement[];
   deliveryTerms?: DeliveryTerm[];
+  brand?: TenantBrand;
   sheetSync: SheetSyncState;
   gasConfig?: GoogleAppsScriptSyncConfig;
   currentUser: UserProfile;
   onSaveEquipment: (equipment: Equipment, isNew: boolean) => Promise<void>;
-  onSaveMovement: (movement: EquipmentMovement, updatedEquipment: Equipment) => Promise<void>;
+  onSaveMovement: (movement: EquipmentMovement, updatedEquipment: Equipment, expected: Equipment) => Promise<void>;
   onUpdateEquipmentPhotos: (equipmentId: string, newPhotos: string[]) => Promise<void>;
   onSaveDeliveryTerm?: (term: DeliveryTerm) => Promise<void> | void;
   onSaveGasConfig?: (config: GoogleAppsScriptSyncConfig) => void;
@@ -70,6 +72,7 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
   equipments,
   movements,
   deliveryTerms = [],
+  brand,
   sheetSync,
   gasConfig,
   currentUser,
@@ -911,6 +914,7 @@ export const TechInventoryView: React.FC<TechInventoryViewProps> = ({
           onClose={() => setIsTermModalOpen(false)}
           term={selectedTermForModal}
           equipment={selectedEquipmentForTermModal}
+          brand={brand}
           currentUser={currentUser}
           onSaveTerm={(term) => {
             if (onSaveDeliveryTerm) return onSaveDeliveryTerm(term);

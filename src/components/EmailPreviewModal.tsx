@@ -1,3 +1,4 @@
+import { STATIC_TENANT_BRANDS } from '../lib/tenants';
 import React from 'react';
 import { X, Mail, CheckCircle2, Shield, Calendar, User, ExternalLink } from 'lucide-react';
 import { HelpdeskNotification } from '../types';
@@ -15,6 +16,8 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
   onOpenTicket,
 }) => {
   const { theme } = useTheme();
+  const company = STATIC_TENANT_BRANDS[notification.tenantDomain ?? '']?.name;
+  const details = notification.preview;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
@@ -42,11 +45,11 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
                     theme === 'dark' ? 'text-white' : 'text-slate-900'
                   }`}
                 >
-                  Visualização do E-mail Corporativo
+                  Prévia do e-mail
                 </h3>
                 <span className="text-[10px] font-semibold uppercase bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded-full flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" />
-                  Disparado via SMTP / Workspace
+                  Prévia
                 </span>
               </div>
               <p
@@ -86,9 +89,8 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
             <div>
               <span className={theme === 'dark' ? 'text-slate-500' : 'text-slate-500'}>De: </span>
               <strong className={theme === 'dark' ? 'text-slate-200' : 'text-slate-900'}>
-                helpdesk@embrag.com.br
-              </strong>{' '}
-              (Helpdesk Embrag)
+                Helpdesk {company}
+              </strong>
             </div>
             <div className={`text-[11px] ${theme === 'dark' ? 'text-slate-500' : 'text-slate-500'}`}>
               {new Date(notification.createdAt).toLocaleString()}
@@ -113,12 +115,21 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
             theme === 'dark' ? 'bg-slate-950/40 text-slate-200' : 'bg-slate-50 text-slate-800'
           }`}
         >
-          <div
-            className={`prose max-w-none ${theme === 'dark' ? 'prose-invert text-slate-200' : 'text-slate-800'}`}
-            dangerouslySetInnerHTML={{
-              __html: notification.emailHtmlPreview || '<p>Sem conteúdo HTML gerado.</p>',
-            }}
-          />
+          <article className="space-y-3 break-words rounded-xl border border-slate-400/25 p-4 text-sm">
+            <h4 className="font-semibold">{notification.title}</h4>
+            <p>Olá, {notification.recipientName}.</p>
+            <p className="whitespace-pre-wrap">{notification.message}</p>
+            {details && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t border-slate-400/25 pt-3">
+                <dt>Chamado</dt><dd>{notification.ticketCode}</dd>
+                <dt>Assunto</dt><dd>{details.title}</dd>
+                <dt>Departamento</dt><dd>{details.department}</dd>
+                <dt>Prioridade</dt><dd>{details.priority}</dd>
+                <dt>Prazo</dt><dd>{new Date(details.slaDueDate).toLocaleString('pt-BR')}</dd>
+                <dt>Responsável</dt><dd>{details.assignedTo}</dd>
+              </dl>
+            )}
+          </article>
         </div>
 
         {/* Modal Footer */}
@@ -133,7 +144,7 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
             }`}
           >
             <Shield className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Assinatura DKIM / SPF autenticada</span>
+            <span>Consulte o chamado para responder.</span>
           </div>
 
           <div className="flex items-center gap-2">

@@ -26,29 +26,22 @@ jobs:
   deploy:
     needs: validate
     if: github.ref == 'refs/heads/main'
-    name: Build e deploy via FTP
+    name: Publicar pacote validado por FTPS
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Baixar o pacote desta execução
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          persist-credentials: false
+          name: helpdesk-${{ github.sha }}
 
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Instalar dependências
-        run: npm ci
-
-      - name: Typecheck
-        run: npx tsc --noEmit
-
-      - name: Build de produção
-        run: npm run build
+      - name: Conferir integridade e extrair
+        run: |
+          sha256sum --check helpdesk.sha256
+          mkdir dist
+          tar -xzf helpdesk.tar.gz -C dist
+          test -s dist/index.html
+          test -s dist/.htaccess
 
       - name: Enviar dist/ para a Hostinger (FTPS)
         uses: SamKirkland/FTP-Deploy-Action@8e83cea8672e3fbcbb9fdafff34debf6ae4c5f65 # v4.3.5

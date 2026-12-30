@@ -33,7 +33,7 @@ interface EquipmentMovementModalProps {
   equipment: Equipment;
   currentUser: UserProfile;
   onClose: () => void;
-  onSaveMovement: (movement: EquipmentMovement, updatedEquipment: Equipment) => Promise<void>;
+  onSaveMovement: (movement: EquipmentMovement, updatedEquipment: Equipment, expected: Equipment) => Promise<void>;
   onOpenDeliveryTerm?: (
     equipment: Equipment,
     recipientName: string,
@@ -107,6 +107,7 @@ export const EquipmentMovementModal: React.FC<EquipmentMovementModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg(null);
 
     // Validations
@@ -234,7 +235,7 @@ export const EquipmentMovementModal: React.FC<EquipmentMovementModalProps> = ({
         expectedReturnDate: expectedReturnDate || undefined,
       };
 
-      await onSaveMovement(movement, updatedEquipment);
+      await onSaveMovement(movement, updatedEquipment, equipment);
       onClose();
 
       if (selectedType === 'entrega' && generateDeliveryTerm && onOpenDeliveryTerm) {
@@ -246,9 +247,13 @@ export const EquipmentMovementModal: React.FC<EquipmentMovementModalProps> = ({
           branch.trim()
         );
       }
-    } catch (err: any) {
-      console.error('Erro ao salvar movimentação:', err);
-      setErrorMsg(err.message || 'Falha ao processar movimentação. Tente novamente.');
+    } catch (err) {
+      const code = err instanceof Error && 'code' in err ? String(err.code) : '';
+      console.error('Erro ao salvar movimentação', code || 'validação');
+      setErrorMsg(code === 'permission-denied'
+        ? 'Sua conta não tem permissão para registrar esta movimentação.'
+        : !code && err instanceof Error ? err.message
+        : 'Não foi possível confirmar a movimentação. Confira a conexão e o histórico antes de tentar novamente.');
     } finally {
       setSubmitting(false);
     }
@@ -256,7 +261,7 @@ export const EquipmentMovementModal: React.FC<EquipmentMovementModalProps> = ({
 
   return (
     <div
-      onClick={onClose}
+      onClick={submitting ? undefined : onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto animate-in fade-in duration-150"
     >
       <div
@@ -286,6 +291,7 @@ export const EquipmentMovementModal: React.FC<EquipmentMovementModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={submitting}
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -471,7 +477,7 @@ export const EquipmentMovementModal: React.FC<EquipmentMovementModalProps> = ({
 
           {/* Error alert */}
           {errorMsg && (
-            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-start gap-2">
+            <div role="alert" className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>

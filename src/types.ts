@@ -190,7 +190,8 @@ export interface HelpdeskNotification {
   read: boolean;
   emailSent: boolean;
   emailSubject?: string;
-  emailHtmlPreview?: string;
+  emailHtmlPreview?: string; // Só para reconhecer avisos antigos. Nunca renderizar HTML armazenado.
+  preview?: Pick<Ticket, 'title' | 'department' | 'priority' | 'slaDueDate'> & { assignedTo: string };
 }
 
 // ==========================================
@@ -298,6 +299,7 @@ export interface EquipmentMovement {
 }
 
 export interface DeliveryTerm {
+  issuerBrand?: import('./lib/tenants').TenantBrand;
   equipmentIds?: string[];
   sourcePdfId?: string;
   syncedFields?: string;
@@ -325,6 +327,7 @@ export interface DeliveryTerm {
   status: 'pendente' | 'assinado' | 'cancelado';
   signedAt?: string;
   signatureDataUrl?: string; // Canvas base64 PNG data URL
+  signerEmail?: string;
   signerName?: string;
   signerIpOrLocation?: string;
   createdAt: string;

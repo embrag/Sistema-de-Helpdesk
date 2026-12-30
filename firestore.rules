@@ -14,6 +14,8 @@ rules_version = '2';
 
 // tenantDomain é uma string imutável nas coleções por empresa.
 // tickets/{id}: requesterUid e requesterEmail imutáveis. comments herdam o acesso do chamado.
+// commentsCount é inteiro (0 quando ausente). lastCommentId aponta para o comentário
+// acrescentado na mesma transação. Clientes anteriores não enviam esse campo.
 // notifications/{id}: ticketId, actorEmail, recipientEmail, type e read (único campo editável).
 // inventory, inventory_movements, delivery_terms e audit_logs seguem os modelos de src/types.ts.
 // Apenas o destinatário ou a equipe lê o termo. Movimentações e auditoria são imutáveis.
@@ -36,6 +38,13 @@ service cloud.firestore {
 
     function myEmail() {
       return request.auth.token.email.lower();
+    }
+
+    function myName() {
+      let tokenName = request.auth.token.get('name', '');
+      return tokenName is string && tokenName.size() > 0
+        ? tokenName
+        : myEmail().split('@')[0];
     }
 
     function myDomain() {
@@ -84,6 +93,24 @@ service cloud.firestore {
       return request.resource.data.tenantDomain == resource.data.tenantDomain;
     }
 
+    function hasNoSignatureFields(data) {
+      return !data.keys().hasAny([
+        'signedAt', 'signatureDataUrl', 'signerEmail', 'signerName', 'signerIpOrLocation'
+      ]);
+    }
+
+    function hasValidSignature(data) {
+      return data.keys().hasAll(['signedAt', 'signatureDataUrl', 'signerEmail', 'signerName'])
+        && data.signedAt is string
+        && data.signedAt.size() > 0
+        && data.signatureDataUrl is string
+        && data.signatureDataUrl.size() <= 600000
+        && data.signatureDataUrl.matches('^data:image/png;base64,[A-Za-z0-9+/]+={0,2}$')
+        && data.signerEmail == myEmail()
+        && data.signerName is string
+        && data.signerName == myName();
+    }
+
     // ---------- papéis ----------
     match /roles/{email} {
       function validRole() {
@@ -130,14 +157,38 @@ service cloud.firestore {
         && request.resource.data.requesterUid == request.auth.uid
         && request.resource.data.id == ticketId;
 
-      // Staff atualiza qualquer campo; solicitante só campos seguros
+      function isNewRequesterComment(id) {
+        let path = /databases/$(database)/documents/tickets/$(ticketId)/comments/$(id);
+        let comment = getAfter(path).data;
+        return !exists(path)
+          && comment.ticketId == ticketId
+          && comment.authorUid == request.auth.uid
+          && comment.authorEmail == myEmail()
+          && comment.isInternalNote == false
+          && sameTenant(comment);
+      }
+      function validRequesterUpdate() {
+        let d = request.resource.data;
+        let changed = d.diff(resource.data).affectedKeys();
+        let statusAllowed = d.status in ['novo', 'fechado'];
+        return (statusAllowed && changed.hasOnly(['updatedAt', 'status', 'resolvedAt', 'closedAt']))
+          || (changed.hasOnly(['commentsCount', 'updatedAt', 'lastCommentId'])
+              && d.commentsCount is int
+              && d.commentsCount == resource.data.get('commentsCount', 0) + 1
+              && (
+                // Compatibilidade temporária com o cliente que salva em duas operações.
+                (statusAllowed && !changed.hasAny(['lastCommentId']))
+                || (changed.hasAny(['lastCommentId'])
+                    && d.lastCommentId is string && d.lastCommentId.matches('[^/]+')
+                    && isNewRequesterComment(d.lastCommentId))
+              ));
+      }
+
+      // A resposta do solicitante não pode mudar o status do chamado.
       allow update: if sameTenant(resource.data) && keepingTenant()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requesterUid','requesterEmail','id'])
         && (isStaff()
-          || (resource.data.requesterEmail == myEmail()
-              && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['commentsCount', 'updatedAt', 'status', 'resolvedAt', 'closedAt'])
-              && request.resource.data.status in ['novo', 'fechado']));
+          || (resource.data.requesterEmail == myEmail() && validRequesterUpdate()));
 
       allow delete: if false;
 
@@ -208,16 +259,24 @@ service cloud.firestore {
       // Staff lê todos da empresa; destinatário lê o próprio termo
       allow read: if sameTenant(resource.data)
         && (isStaff() || resource.data.recipientEmail == myEmail());
-      allow create: if creatingInMyTenant() && isAdmin();
-      // Admin atualiza; destinatário só assina (campos da assinatura)
+      allow create: if creatingInMyTenant() && isAdmin()
+        && request.resource.data.status == 'pendente'
+        && hasNoSignatureFields(request.resource.data);
+      // Admin gerencia termos pendentes; só o destinatário registra a assinatura.
       allow update: if sameTenant(resource.data) && keepingTenant()
-        && (isAdmin()
+        && ((isAdmin()
+            && resource.data.status != 'assinado'
+            && request.resource.data.status != 'assinado'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                 'signedAt', 'signatureDataUrl', 'signerEmail', 'signerName', 'signerIpOrLocation'
+               ]))
           || (resource.data.recipientEmail == myEmail()
               && resource.data.status == 'pendente'
               && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['status', 'signedAt', 'signatureDataUrl',
+                   .hasOnly(['status', 'signedAt', 'signatureDataUrl', 'signerEmail',
                              'signerName', 'signerIpOrLocation'])
-              && request.resource.data.status == 'assinado'));
+              && request.resource.data.status == 'assinado'
+              && hasValidSignature(request.resource.data)));
       allow delete: if false;
     }
 
