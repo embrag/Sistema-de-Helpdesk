@@ -31,7 +31,7 @@ jobs:
 
     steps:
       - name: Baixar o pacote desta execução
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: helpdesk-${{ github.sha }}
 
@@ -44,7 +44,7 @@ jobs:
           test -s dist/.htaccess
 
       - name: Enviar dist/ para a Hostinger (FTPS)
-        uses: SamKirkland/FTP-Deploy-Action@8e83cea8672e3fbcbb9fdafff34debf6ae4c5f65 # v4.3.5
+        uses: SamKirkland/FTP-Deploy-Action@3a9c65ae0fc12ac924ccef8afc26941cc43aad0b # v4.4.0
         with:
           protocol: ftps
           server: ${{ secrets.FTP_SERVER }}
